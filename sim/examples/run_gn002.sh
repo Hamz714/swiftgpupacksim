@@ -13,18 +13,23 @@
 # interruption simply start it again.
 #
 # Usage (on gn002, ideally inside tmux):
-#   bash run_gn002.sh [--dry-run] > <RUNDIR>/gn002_driver.log 2>&1
+#   bash run_gn002.sh [--dry-run] 2>&1 | tee -a <RESULTS>/logs/gn002_index_driver.log
 #
 # Environment:
 #   REPO     repository root (default: two levels above this script)
-#   RUNDIR   where binaries, builds and results go
+#   RESULTS  results root (default /cosma/apps/do015/dc-ibra4/swiftgpupacksim_results)
+#   TAG      results/build tag (default index): results in
+#            <RESULTS>/gn002_<TAG>_buffer-<buffer>/, executables in
+#            <RUNDIR>/bin_gn002_<TAG>/
+#   RUNDIR   where binaries, builds and work folders go
 #            (default: /cosma/apps/do015/dc-ibra4/swiftgpupacksim_runs)
 #
-# Output in RUNDIR:
-#   bin_gn002/, build_gn002_<buffer>/, work_gn002_*/
-#   gn002_5steps_buffer-<buffer>/...          results
-#   gn002_5steps_buffer-<buffer>/load.log     load before/after every run
-#   gn002_driver.status                       current step, start time,
+# Output:
+#   RUNDIR:  bin_gn002_<TAG>/, build_gn002_<buffer>_<TAG>/, work_gn002_*_<TAG>/
+#   RESULTS: gn002_<TAG>_buffer-<buffer>/...          results (+ build log,
+#                                                     git_commit.txt per folder)
+#            gn002_<TAG>_buffer-<buffer>/load.log     load before/after every run
+#            gn002_<TAG>_driver.status                current step, start time,
 #                                             last finished run
 #
 # Stop it with Ctrl-c in the tmux session (or `tmux kill-session -t packsim-gn002`).
@@ -36,12 +41,16 @@ DRYRUN=0
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${REPO:-$(cd "$HERE/../.." && pwd)}"
-RUNDIR="${RUNDIR:-/cosma/apps/do015/dc-ibra4/swiftgpupacksim_runs}"
+RUNDIR="${RUNDIR:-/cosma/apps/do015/dc-ibra4/swiftgpupacksim_index_work}"
+RESULTS="${RESULTS:-/cosma/apps/do015/dc-ibra4/swiftgpupacksim_results}"
+TAG="${TAG:-index}"
 JOB="$HERE/job_buffer_layouts_gn003.slm"
 NODE=gn002
 BUFFERS="aos soa"
 DIRS="EAGLE25_72threads Gresho256_72threads EAGLE25_36threads Gresho256_36threads"
-STATUS_FILE="$RUNDIR/${NODE}_driver.status"
+RES_PREFIX="$RESULTS/${NODE}_${TAG}"
+BUILD_SUFFIX="_${TAG}"
+STATUS_FILE="$RESULTS/${NODE}_${TAG}_driver.status"
 
 # steps: "<mode> <buffer> [<dir>]"
 STEPS=("env aos")
@@ -56,7 +65,7 @@ host_ok=0
 if [[ $DRYRUN -eq 1 ]]; then
   echo "dry run on $host ($arch): host check $([[ $host_ok -eq 1 ]] && echo passes || echo 'would REFUSE to start')"
   echo "repo:   $REPO @ $(git -C "$REPO" rev-parse --short HEAD)"
-  echo "rundir: $RUNDIR"
+  echo "rundir: $RUNDIR (builds), results: ${RES_PREFIX}_buffer-<aos|soa>"
   echo "status: $STATUS_FILE"
   i=0
   for st in "${STEPS[@]}"; do
@@ -65,15 +74,16 @@ if [[ $DRYRUN -eq 1 ]]; then
     case $mode in
     env) what="toolchain check" ;;
     build)
-      n=$(ls "$RUNDIR/bin_${NODE}"/swiftgpupack_${NODE}_*_global-var_*_"$buf" 2> /dev/null | wc -l)
+      n=$(ls "$RUNDIR/bin_${NODE}${BUILD_SUFFIX}"/swiftgpupack_${NODE}_*_global-var_*_"$buf" 2> /dev/null | wc -l)
       what="build $buf ($n/50 executables present)" ;;
     run)
-      n=$(ls "$RUNDIR/${NODE}_5steps_buffer-$buf/${dir}_global-var_"*_noflush/results_*.csv 2> /dev/null | wc -l)
+      n=$(ls "${RES_PREFIX}_buffer-$buf/${dir}_global-var_"*_noflush/results_*.csv 2> /dev/null | wc -l)
       what="run $buf $dir ($n/50 results present)" ;;
     esac
     echo "  step $i/${#STEPS[@]}: $what"
     echo "      NODE=$NODE MODE=$mode BUFFER=$buf${dir:+ DIR=$dir} REPO=$REPO" \
-      "LOAD_LOG=$RUNDIR/${NODE}_5steps_buffer-$buf/load.log STATUS_FILE=$STATUS_FILE" \
+      "BUILD_SUFFIX=$BUILD_SUFFIX RES_PREFIX=$RES_PREFIX" \
+      "LOAD_LOG=${RES_PREFIX}_buffer-$buf/load.log STATUS_FILE=$STATUS_FILE" \
       "bash -l $JOB   (in $RUNDIR)"
   done
   exit 0
@@ -102,7 +112,7 @@ set_status() { # step text
 trap 'set_status "STOPPED (exit $?) during: ${cur:-?}"' EXIT
 
 echo "driver start $started on $host, repo $REPO @ $(git -C "$REPO" rev-parse --short HEAD)"
-mkdir -p "$RUNDIR"
+mkdir -p "$RUNDIR" "$RESULTS"
 cd "$RUNDIR"
 
 i=0
@@ -113,9 +123,10 @@ for st in "${STEPS[@]}"; do
   set_status "$cur"
   echo
   echo "##### $(date -Is) step $cur"
-  mkdir -p "$RUNDIR/${NODE}_5steps_buffer-$buf"
+  mkdir -p "${RES_PREFIX}_buffer-$buf"
   env NODE="$NODE" MODE="$mode" BUFFER="$buf" ${dir:+DIR="$dir"} REPO="$REPO" \
-    LOAD_LOG="$RUNDIR/${NODE}_5steps_buffer-$buf/load.log" STATUS_FILE="$STATUS_FILE" \
+    BUILD_SUFFIX="$BUILD_SUFFIX" RES_PREFIX="$RES_PREFIX" \
+    LOAD_LOG="${RES_PREFIX}_buffer-$buf/load.log" STATUS_FILE="$STATUS_FILE" \
     bash -l "$JOB"
 done
 
