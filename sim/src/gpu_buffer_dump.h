@@ -50,9 +50,10 @@
 
 #ifdef GPU_BUFFER_DUMP
 
-#if !defined(SWIFT_PARTICLE_ACCESS_GLOBAL_VAR)
-#error "--enable-buffer-dump requires --with-particle-access=global-var"
-#endif
+/* Particles are initialised and dumped through the global-var accessors.
+ * These exist for every particle access variant (global_hydro_part_arrays is
+ * set in all builds), so the dump works with any --with-particle-access; only
+ * the pack/unpack functions under test differ. */
 
 #include "gpu_part_buffer_access.h"
 #include "hydro_part.h"
