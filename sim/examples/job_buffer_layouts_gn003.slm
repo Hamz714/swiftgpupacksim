@@ -33,6 +33,10 @@
 # script with `bash -l` from the results directory. NODE names the executables,
 # build, work and result folders, so results of different nodes never mix; it
 # must match the host name (ALLOW_NODE_MISMATCH=1 for tests only).
+# RES_PREFIX (default <submit dir>/<NODE>_5steps): results go to
+# <RES_PREFIX>_buffer-<BUFFER>/; BUILD_SUFFIX is appended to the bin, build and
+# work folders (fresh executables next to older ones). The build log is copied
+# to the results folder; every run folder gets git_commit.txt.
 # Optional: LOAD_LOG=<file> appends a load snapshot (uptime, top 5 processes,
 # GPU compute apps) before and after every run; STATUS_FILE=<file> gets a
 # `last_finished_run=` line after every run.
@@ -51,7 +55,28 @@ fi
 # logs were recorded on gn002
 DATANODE=gn002
 RUNDIR="${SLURM_SUBMIT_DIR:-$PWD}"
-BINDIR="$RUNDIR/bin_${NODE}"
+BUILD_SUFFIX="${BUILD_SUFFIX:-}"
+BINDIR="$RUNDIR/bin_${NODE}${BUILD_SUFFIX}"
+RES_PREFIX="${RES_PREFIX:-$RUNDIR/${NODE}_5steps}"
+RESDIR="${RES_PREFIX}_buffer-${BUFFER}"
+
+# commit the executables were built from (written by the build step) and the
+# repo HEAD at run time, recorded in every run folder
+write_build_commit() {
+  {
+    echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+    echo "dirty_files_in_sim=$(git -C "$REPO" status --porcelain -- sim | wc -l)"
+    echo "built=$(date -Is) on $(hostname -s)"
+  } > "$BINDIR/build_commit_${BUFFER}.txt"
+}
+record_commit() { # <run folder>
+  [[ -f "$1/git_commit.txt" ]] && return 0
+  {
+    echo "# executables:"
+    cat "$BINDIR/build_commit_${BUFFER}.txt" 2> /dev/null || echo "commit=unknown (no build record)"
+    echo "# repo HEAD at run time: $(git -C "$REPO" rev-parse HEAD)"
+  } > "$1/git_commit.txt"
+}
 
 # ---------------------------------------------------------------------------
 # Toolchain. No module collection for Grace Hopper is available to us and the
@@ -183,7 +208,7 @@ if [[ "$MODE" == "env" ]]; then
 
 elif [[ "$MODE" == "build" ]]; then
 
-  BUILDDIR="$RUNDIR/build_${NODE}_${BUFFER}"
+  BUILDDIR="$RUNDIR/build_${NODE}_${BUFFER}${BUILD_SUFFIX}"
   mkdir -p "$BUILDDIR" "$BINDIR"
   env_summary > "$BUILDDIR/build.log" 2>&1
   echo "MYCFLAGS=$MYCFLAGS" >> "$BUILDDIR/build.log"
@@ -205,6 +230,9 @@ elif [[ "$MODE" == "build" ]]; then
     echo "GH_CUDA='$GH_CUDA'"
     echo "GH_CUDA_MODULE='${GH_CUDA_MODULE:-}'"
   } > "$TOOLCHAIN_ENV"
+  write_build_commit
+  mkdir -p "$RESDIR"
+  cp "$BUILDDIR/build.log" "$RESDIR/build_${NODE}_${BUFFER}.log"
   echo "build done ($n executables), toolchain written to $TOOLCHAIN_ENV"
 
 elif [[ "$MODE" == "run" ]]; then
@@ -216,8 +244,8 @@ elif [[ "$MODE" == "run" ]]; then
   if [[ "$DIR" == *"_72thread"* ]]; then NTHREADS=72; fi
   export OMP_NUM_THREADS=$NTHREADS
 
-  RESDIR="$RUNDIR/${NODE}_5steps_buffer-${BUFFER}"
-  WORKDIR="$RUNDIR/work_${NODE}_${BUFFER}_${DIR}"
+  echo "results: $RESDIR"
+  WORKDIR="$RUNDIR/work_${NODE}_${BUFFER}_${DIR}${BUILD_SUFFIX}"
   mkdir -p "$RESDIR" "$WORKDIR"
   cd "$WORKDIR"
   rm -f results_*.csv
@@ -228,6 +256,7 @@ elif [[ "$MODE" == "run" ]]; then
 
     outdir="$RESDIR"/"$DIR"_"$part_access"_"$loop"_noflush
     mkdir -p "$outdir"
+    record_commit "$outdir"
 
     for layout in aos soa upstream pack-gradient pack-force pack-shared pack-force-type random-order pack-gradient-type pack-shared-type; do
 

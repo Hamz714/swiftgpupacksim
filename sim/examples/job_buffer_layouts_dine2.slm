@@ -35,6 +35,10 @@
 # the old ones; SPLITS / LAYOUTS (passed on to make_buffer_layout_variants.sh)
 # restrict what is built. Copy the results that don't need rerunning into the
 # RESULT_SUFFIX folder first; existing results are skipped.
+#
+# RES_PREFIX (default <submit dir>/dine2_5steps) sets where results go:
+# <RES_PREFIX>_buffer-<BUFFER><RESULT_SUFFIX>/. The build log is copied there,
+# and every run folder gets git_commit.txt (commit of the executables).
 
 set -e
 
@@ -48,6 +52,8 @@ DIRS="EAGLE25_64threads Gresho256_64threads"
 RESULT_SUFFIX="${RESULT_SUFFIX:-}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 BUILD_SUFFIX="${BUILD_SUFFIX:-}"
+RES_PREFIX="${RES_PREFIX:-$RUNDIR/${NODE}_5steps}"
+RESDIR="${RES_PREFIX}_buffer-${BUFFER}${RESULT_SUFFIX}"
 
 source "${MODULES_SCRIPT:-/cosma/apps/do015/dc-ibra4/swift_modules.sh}"
 module list
@@ -68,6 +74,24 @@ lscpu | grep "Model name"
 # ---------------------------------------------------------------------------
 BUILDDIR="$RUNDIR/build_${NODE}_${BUFFER}${BUILD_SUFFIX}"
 BINDIR="$RUNDIR/bin_${NODE}${BUILD_SUFFIX}"
+
+# commit the executables were built from (written by the build step) and the
+# repo HEAD at run time, recorded in every run folder
+write_build_commit() {
+  {
+    echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+    echo "dirty_files_in_sim=$(git -C "$REPO" status --porcelain -- sim | wc -l)"
+    echo "built=$(date -Is) on $(hostname -s)"
+  } > "$BINDIR/build_commit_${BUFFER}.txt"
+}
+record_commit() { # <run folder>
+  [[ -f "$1/git_commit.txt" ]] && return 0
+  {
+    echo "# executables:"
+    cat "$BINDIR/build_commit_${BUFFER}.txt" 2> /dev/null || echo "commit=unknown (no build record)"
+    echo "# repo HEAD at run time: $(git -C "$REPO" rev-parse HEAD)"
+  } > "$1/git_commit.txt"
+}
 if [[ "$SKIP_BUILD" == "1" ]]; then
   n=$(ls "$BINDIR"/swiftgpupack_"$NODE"_*_global-var_*_"$BUFFER" 2> /dev/null | wc -l)
   [[ "$n" -eq 50 ]] || { echo "SKIP_BUILD=1 but found $n/50 executables in $BINDIR"; exit 1; }
@@ -79,6 +103,9 @@ else
   "$BUILDDIR/sim/make_buffer_layout_variants.sh" "$NODE" "$BINDIR" \
     --buffers "$BUFFER" --cuda "$CUDA" -j 32 > "$BUILDDIR/build.log" 2>&1 ||
     { tail -50 "$BUILDDIR/build.log"; exit 1; }
+  write_build_commit
+  mkdir -p "$RESDIR"
+  cp "$BUILDDIR/build.log" "$RESDIR/build_${NODE}_${BUFFER}.log"
   echo "build done"
 fi
 
@@ -87,7 +114,7 @@ fi
 # ---------------------------------------------------------------------------
 export OMP_PROC_BIND=true
 
-RESDIR="$RUNDIR/${NODE}_5steps_buffer-${BUFFER}${RESULT_SUFFIX}"
+echo "results: $RESDIR"
 WORKDIR="$RUNDIR/work_${NODE}_${BUFFER}${RESULT_SUFFIX}"
 mkdir -p "$RESDIR" "$WORKDIR"
 cd "$WORKDIR"
@@ -100,6 +127,7 @@ for loop in "none" "by-struct" "by-element" "by-type" "by-struct-and-type"; do
 
     outdir="$RESDIR"/"$dir"_"$part_access"_"$loop"_noflush
     mkdir -p "$outdir"
+    record_commit "$outdir"
 
     NTHREADS=32
     if [[ "$dir" == *"_64thread"* ]]; then NTHREADS=64; fi
