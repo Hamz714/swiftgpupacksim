@@ -55,6 +55,8 @@ FUNC_RE = re.compile(r"\b(" + "|".join(FUNCS) + r")\s*\(")
 BUF_SET_RE = re.compile(r"\bgpu_send_[dgf]_set_(\w+)\s*\(")
 BUF_GET_RE = re.compile(r"\bgpu_recv_[dgf]_get_(\w+)\s*\(")
 PART_GET_RE = re.compile(r"\bpart_get_(?:const_)?(\w+?)_global\s*\(")
+# indexed reads, e.g. part_get_x_ind_global(pi, 0): counted per component
+PART_GET_IND_RE = re.compile(r"\bpart_get_(\w+?)_ind_global\s*\(\s*\w+\s*,\s*(\d+)\s*\)")
 PART_SET_RE = re.compile(r"\bpart_set_(\w+?)_global\s*\(")
 
 
@@ -120,7 +122,8 @@ def accesses(name, body):
     """multisets of (buffer fields, particle quantities) accessed"""
     if name.startswith("gpu_pack"):
         buf = BUF_SET_RE.findall(body)
-        part = PART_GET_RE.findall(body)
+        part = ["{}[{}]".format(q, k) for q, k in PART_GET_IND_RE.findall(body)]
+        part += [q for q in PART_GET_RE.findall(PART_GET_IND_RE.sub("", body))]
     else:
         buf = BUF_GET_RE.findall(body)
         part = PART_SET_RE.findall(body)
