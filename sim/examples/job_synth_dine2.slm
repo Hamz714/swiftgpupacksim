@@ -27,7 +27,9 @@
 # CONFIGS defaults to $REPO/sim/synth/configs_dine2_<EAGLE25|Gresho256>.txt.
 # Results: <submit dir>/synth_<EXP>.csv (one row per configuration, written
 # as it finishes), synth_<EXP>.log, build_synth_dine2_<EXP>.log,
-# git_commit_<EXP>.txt. An existing CSV is never overwritten.
+# git_commit_<EXP>.txt. If the CSV exists (e.g. after a time-out), the job
+# resumes: rows already in it are kept and those configurations are skipped
+# (same seed and order); logs of the resubmission get a _<jobid> suffix.
 
 set -e
 
@@ -41,7 +43,11 @@ SEED="${SEED:-20261128}"
 CONFIGS="${CONFIGS:-$REPO/sim/synth/configs_${NODE}_${EXP%%_*}.txt}"
 OUT="$RUNDIR/synth_${EXP}.csv"
 [[ -f "$CONFIGS" ]] || { echo "no configuration file $CONFIGS"; exit 1; }
-[[ -e "$OUT" ]] && { echo "$OUT exists, not overwriting"; exit 1; }
+RESUME=""
+if [[ -e "$OUT" ]]; then
+  echo "$OUT exists: resuming (configurations already in it are skipped)"
+  RESUME="--resume"
+fi
 
 source "${MODULES_SCRIPT:-/cosma/apps/do015/dc-ibra4/swift_modules.sh}"
 module list
@@ -60,6 +66,7 @@ lscpu | grep "Model name"
 # benchmark builds (configure picks icx -O3 -ipo -qopenmp with -march=native)
 # ---------------------------------------------------------------------------
 BUILDDIR="$RUNDIR/build_synth_${NODE}_${EXP}_${SLURM_JOB_ID:-local}"
+BUILDLOG="$RUNDIR/build_synth_${NODE}_${EXP}_${SLURM_JOB_ID:-local}.log"
 mkdir -p "$BUILDDIR"
 rsync -a --exclude '/swiftgpupack' --exclude '/swiftgpupack_*' \
   --exclude '/buffer_check' --exclude '/synth/synth_kernel*' \
@@ -81,7 +88,7 @@ EX="$BUILDDIR/sim/swiftgpupacksim_synth"
   echo "built=$(date -Is) on $(hostname -s)"
   echo "configs=$CONFIGS"
   echo "seed=$SEED"
-} > "$RUNDIR/git_commit_${EXP}.txt"
+} >> "$RUNDIR/git_commit_${EXP}.txt"
 echo "build done: $EX"
 
 # ---------------------------------------------------------------------------
@@ -89,9 +96,10 @@ echo "build done: $EX"
 # ---------------------------------------------------------------------------
 export OMP_PROC_BIND=true
 export OMP_NUM_THREADS=64
+RUNLOG="$RUNDIR/synth_${EXP}${RESUME:+_${SLURM_JOB_ID:-local}}.log"
 cd "$BUILDDIR"
 "$LIKWID_PIN" --quiet -c N:0-$((OMP_NUM_THREADS - 1)) \
-  "$EX" --configs "$CONFIGS" --seed "$SEED" --out "$OUT" \
-  -s 5 --noflush "$REPO/data/$NODE/$EXP" > "$RUNDIR/synth_${EXP}.log" 2>&1
-tail -5 "$RUNDIR/synth_${EXP}.log"
+  "$EX" --configs "$CONFIGS" --seed "$SEED" --out "$OUT" $RESUME \
+  -s 5 --noflush "$REPO/data/$NODE/$EXP" > "$RUNLOG" 2>&1
+tail -5 "$RUNLOG"
 echo "all done"

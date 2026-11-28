@@ -80,6 +80,7 @@ struct synth_options {
   int check;
   int check_events;
   int warmup;
+  int resume;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -424,6 +425,8 @@ static void synth_usage(void) {
       "  --out <file>       CSV output (default synth_results.csv)\n"
       "  --seed <int>       seed of the shuffled run order (default 20261128)\n"
       "  --warmup <int>     warm-up replays before the measured ones (default 1)\n"
+      "  --resume           if --out exists (same seed), append and skip the\n"
+      "                     configurations already in it\n"
       "  --check            correctness check instead of timing\n"
       "  --check-events <N> events per logged thread checked (step 0, default 500)\n"
       "  -v, -s, --noflush and the data directory as for swiftgpupack\n");
@@ -452,6 +455,8 @@ int main(int argc, char* argv[]) {
       opt.seed = strtoull(argv[++i], NULL, 10);
     } else if (strcmp(argv[i], "--warmup") == 0 && has_next) {
       opt.warmup = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--resume") == 0) {
+      opt.resume = 1;
     } else if (strcmp(argv[i], "--check") == 0) {
       opt.check = 1;
     } else if (strcmp(argv[i], "--check-events") == 0 && has_next) {
@@ -530,8 +535,49 @@ int main(int argc, char* argv[]) {
   omp_lock_t* part_locks = malloc(params.nr_parts * sizeof(omp_lock_t));
   for (size_t i = 0; i < params.nr_parts; i++) omp_init_lock(&part_locks[i]);
 
-  FILE* out = fopen(opt.out_file, "w");
+  /* --resume: configurations already in the output file are skipped; the
+   * shuffled order (same seed) and run_order indices stay the same. */
+  char* done = calloc(n_sel, 1);
+  int n_done = 0;
+  FILE* old = opt.resume ? fopen(opt.out_file, "r") : NULL;
+  if (old != NULL) {
+    char line[1024];
+    unsigned long long old_seed = 0;
+    int have_seed = 0;
+    while (fgets(line, sizeof(line), old)) {
+      if (sscanf(line, "# seed: %llu", &old_seed) == 1) have_seed = 1;
+      if (line[0] == '#' || strncmp(line, "run_order", 9) == 0) continue;
+      int ro, n, es, nl;
+      char ty[16], la[16], bu[16], sp[16];
+      if (sscanf(line, "%d,%15[^,],%15[^,],%15[^,],%15[^,],%d,%d,%d", &ro, ty, la,
+                 bu, sp, &n, &es, &nl) != 8)
+        continue;
+      if (ro < 0 || ro >= n_sel || strcmp(sel[ro]->type, ty) ||
+          strcmp(sel[ro]->layout, la) || strcmp(sel[ro]->buffer, bu) ||
+          strcmp(sel[ro]->split, sp) || sel[ro]->n != n)
+        error("Row '%s' of %s does not match the configuration list/seed", line,
+              opt.out_file);
+      if (!done[ro]) n_done++;
+      done[ro] = 1;
+    }
+    fclose(old);
+    if (!have_seed || old_seed != opt.seed)
+      error("%s was written with another seed", opt.out_file);
+    message("Resuming: %d of %d configurations already in %s", n_done, n_sel,
+            opt.out_file);
+  }
+  int first_todo = 0;
+  while (first_todo < n_sel && done[first_todo]) first_todo++;
+  if (first_todo == n_sel) {
+    message("All %d configurations already done", n_sel);
+    return 0;
+  }
+
+  FILE* out = fopen(opt.out_file, n_done > 0 ? "a" : "w");
   if (out == NULL) error("Cannot open %s", opt.out_file);
+  if (n_done > 0) {
+    fprintf(out, "# resumed with %d of %d configurations done\n", n_done, n_sel);
+  } else {
   fprintf(out, "# swiftgpupacksim_synth\n# data: %s\n", params.data_root_dir);
   fprintf(out, "# nr_threads: %d\n# nr_steps: %d\n# nr_parts: %zu\n", nr_threads,
           nr_steps, params.nr_parts);
@@ -548,6 +594,7 @@ int main(int argc, char* argv[]) {
     fprintf(out, "run_order,type,layout,buffer,split,n,elem_size,n_loops,"
                  "same_as,pack_ms,unpack_ms,pack_d_ms,pack_g_ms,pack_f_ms,"
                  "unpack_d_ms,unpack_g_ms,unpack_f_ms,checksum\n");
+  }
 
   ticks synth_timers[timer_count];
   double checksum = 0.;
@@ -566,7 +613,8 @@ int main(int argc, char* argv[]) {
 #pragma omp barrier
 
     for (int c = -opt.warmup; c < n_sel; c++) {
-      const struct synth_kernel_entry* e = sel[c < 0 ? 0 : c];
+      if (c >= 0 && done[c]) continue; /* same decision on every thread */
+      const struct synth_kernel_entry* e = sel[c < 0 ? first_todo : c];
       struct synth_check_counts cnt = {0, 0};
 
 #pragma omp master
