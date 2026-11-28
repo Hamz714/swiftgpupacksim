@@ -136,7 +136,11 @@ def crossovers(df, exp, nz):
     rows, md = [], []
     for t in sorted(df["type"].unique(), key=lambda x: x != "float"):
         for d in DIRS:
-            thr = nz[d].max()
+            # noise threshold by n: identical-code pairs with n < 4 (shortest times,
+            # largest relative noise) and n >= 4 separately
+            small, big = nz[d][nz[d + "_n"] < 4], nz[d][nz[d + "_n"] >= 4]
+            thr_small = small.max() if len(small) else nz[d].max()
+            thr_big = big.max() if len(big) else nz[d].max()
             for lay in LAYOUTS:
                 for buf in BUFFERS:
                     q = df[(df["type"] == t) & (df["layout"] == lay) & (df["buffer"] == buf)]
@@ -146,6 +150,7 @@ def crossovers(df, exp, nz):
                     prev, seq, changes = None, [], []
                     first_win = {s: None for s in SPLITS if s != "bp"}
                     for n in ns:
+                        thr = thr_small if n < 4 else thr_big
                         c = q[(q["n"] == n) & (q["same_as"] == "")]
                         c = c.sort_values(f"{d}_ms")
                         if c.empty:
@@ -251,7 +256,8 @@ def main():
           "Candidates at each n: the distinct codes only (k >= n is the by-particle code; at n = 1 "
           "all splits are the same code). margin = t(runner-up)/t(winner) - 1; '~' = margin within "
           "the noise. 'first n beating by-particle' = smallest n where that split is faster than "
-          "by-particle by more than the noise.", ""]
+          "by-particle by more than the noise. Noise threshold: max |ratio-1| of the identical-code "
+          "pairs with n < 4 for n < 4, and of those with n >= 4 for n >= 4.", ""]
     for f in args.csv:
         exp, meta, df = load(f)
         dfs[exp], metas[exp] = df, meta
