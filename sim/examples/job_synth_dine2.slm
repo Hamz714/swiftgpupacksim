@@ -26,7 +26,7 @@
 #
 # CONFIGS defaults to $REPO/sim/synth/configs_dine2_<EAGLE25|Gresho256>.txt.
 # Results: <submit dir>/synth_<EXP>.csv (one row per configuration, written
-# as it finishes), synth_<EXP>.log, build_synth_dine2_<EXP>.log,
+# as it finishes), synth_<EXP>.log, build_synth_dine2_<EXP>_<jobid>.log,
 # git_commit_<EXP>.txt. If the CSV exists (e.g. after a time-out), the job
 # resumes: rows already in it are kept and those configurations are skipped
 # (same seed and order); logs of the resubmission get a _<jobid> suffix.
@@ -79,8 +79,7 @@ rsync -a --exclude '/swiftgpupack' --exclude '/swiftgpupack_*' \
     --with-buffer-layout=aos --with-cuda="$CUDA" --enable-synth
   grep "^CFLAGS =" Makefile
   make -j 32
-) > "$RUNDIR/build_synth_${NODE}_${EXP}.log" 2>&1 ||
-  { tail -50 "$RUNDIR/build_synth_${NODE}_${EXP}.log"; exit 1; }
+) > "$BUILDLOG" 2>&1 || { tail -50 "$BUILDLOG"; exit 1; }
 EX="$BUILDDIR/sim/swiftgpupacksim_synth"
 {
   echo "commit=$(git -C "$REPO" rev-parse HEAD)"
