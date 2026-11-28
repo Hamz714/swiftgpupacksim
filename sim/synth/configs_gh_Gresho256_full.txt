@@ -1,0 +1,5 @@
+# swiftgpupacksim_synth configurations for Grace Hopper Gresho256_72threads (full set, same as dine2)
+# type layout buffer split nlist ('*' = all)
+# Full float set and full double set.
+float * * * 1-40
+double * * * 1-20

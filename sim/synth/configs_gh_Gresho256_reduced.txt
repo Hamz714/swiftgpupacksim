@@ -1,0 +1,6 @@
+# swiftgpupacksim_synth configurations for Grace Hopper Gresho256_72threads, reduced set
+# (selected by run_synth_gn002.sh --reduced / CONFIG_SET=reduced).
+# Floats: n = 1-4, the unpack range 6-12, around one (14-18) and two (31-33) cache lines,
+# the real kernels (11, 18, 20) and 24, 28, 36, 40; doubles around one line (8-9) and two (16-17).
+float * * * 1,2,3,4,6,8,9,10,11,12,14,15,16,17,18,20,24,28,31,32,33,36,40
+double * * * 1,4,8,9,16,17,20

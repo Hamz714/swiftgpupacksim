@@ -1,0 +1,192 @@
+#!/usr/bin/bash -l
+
+#SBATCH --job-name synth-gh
+#SBATCH --time 06:00:00
+#SBATCH --partition gracehopper
+#SBATCH --account do016
+#SBATCH --exclusive
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=72
+#SBATCH --output synth-gh_%j.out
+#SBATCH --error synth-gh_%j.err
+#SBATCH --mail-type=ALL
+## Run after another job:
+## #SBATCH --dependency=afterok:<jobid>
+
+# Synthetic pack/unpack kernels (swiftgpupacksim_synth) on Grace Hopper
+# (aarch64), one experiment per job. Same steps as job_synth_dine2.slm, with
+# the Grace Hopper toolchain set-up of job_buffer_layouts_gn003.slm
+# (gh_toolchain.sh: native clang, native CUDA, native likwid-pin).
+#
+#   cd <RESULTS>/synth_gn003
+#   sbatch --export=ALL,EXP=Gresho256_72threads,REPO=/path/to/swiftgpupacksim job_synth_gn003.slm
+#   sbatch --export=ALL,EXP=EAGLE25_72threads,REPO=/path/to/swiftgpupacksim job_synth_gn003.slm
+#
+# Without Slurm (gn002, see run_synth_gn002.sh): NODE=gn002, run with
+# `bash -l` from the results directory. NODE must match the host name.
+#
+# CONFIG_SET=full (default) or reduced selects
+# $REPO/sim/synth/configs_gh_<EAGLE25|Gresho256>_<CONFIG_SET>.txt; CONFIGS
+# overrides the file. The gracehopper partition has a 6 h limit: a job that
+# times out is resubmitted with the same command and resumes from the CSV.
+#
+# Results (submit dir): synth_<EXP>.csv, synth_<EXP>[_<jobid>].log,
+# build_synth_<NODE>_<EXP>_<jobid>.log, git_commit_<EXP>.txt.
+# Optional: LOAD_LOG=<file> gets a load snapshot (uptime, top 5 processes,
+# GPU compute apps) before and after the run and every LOAD_EVERY seconds
+# (default 900) during it; STATUS_FILE=<file> gets a progress line.
+
+set -e
+
+: "${EXP:?set EXP=EAGLE25_72threads or EXP=Gresho256_72threads}"
+: "${REPO:?set REPO to the swiftgpupacksim repository root}"
+
+NODE="${NODE:-gn003}"
+if [[ "$(hostname -s)" != "$NODE" && "${ALLOW_NODE_MISMATCH:-0}" != "1" ]]; then
+  echo "ERROR: NODE=$NODE but running on $(hostname -s)"
+  exit 2
+fi
+if [[ "$(uname -m)" != "aarch64" && "${ALLOW_NODE_MISMATCH:-0}" != "1" ]]; then
+  echo "ERROR: this is for Grace Hopper (aarch64), not $(uname -m)"
+  exit 2
+fi
+# logs were recorded on gn002
+DATANODE=gn002
+RUNDIR="${SLURM_SUBMIT_DIR:-$PWD}"
+JOBTAG="${SLURM_JOB_ID:-$(date +%Y%m%dT%H%M%S)}"
+SEED="${SEED:-20261128}"
+CONFIG_SET="${CONFIG_SET:-full}"
+CONFIGS="${CONFIGS:-$REPO/sim/synth/configs_gh_${EXP%%_*}_${CONFIG_SET}.txt}"
+OUT="$RUNDIR/synth_${EXP}.csv"
+NTHREADS="${NTHREADS:-72}"
+[[ -f "$CONFIGS" ]] || { echo "no configuration file $CONFIGS"; exit 1; }
+RESUME=""
+if [[ -e "$OUT" ]]; then
+  echo "$OUT exists: resuming (configurations already in it are skipped)"
+  RESUME="--resume"
+fi
+
+# ---------------------------------------------------------------------------
+# Toolchain (as in job_buffer_layouts_gn003.slm)
+# ---------------------------------------------------------------------------
+# shellcheck disable=SC1091
+source "$REPO/sim/examples/gh_toolchain.sh"
+GH_MODULES="${GH_MODULES:-clang/18.1.8arm}"
+module purge
+gh_strip_foreign_paths
+for m in $GH_MODULES; do module load "$m"; done
+COMPILER_VARS="CC CXX CPP FC F90 F77"
+for v in $COMPILER_VARS; do
+  if [[ -n "${!v+x}" ]]; then eval "SAVED_$v=\"\${$v}\""; else eval "unset SAVED_$v"; fi
+done
+gh_find_cuda || true
+for v in $COMPILER_VARS; do
+  sv="SAVED_$v"
+  if [[ -n "${!sv+x}" ]]; then export "$v=${!sv}"; else unset "$v"; fi
+done
+CC="${CC:-cc}"
+if ! command -v "$CC" > /dev/null; then
+  echo "WARNING: CC=$CC not found on $(hostname), falling back to gcc"
+  export CC=gcc
+fi
+if ! printf '#include <omp.h>\nint main(void){\n#pragma omp error at(execution) severity(fatal) message("x")\nreturn omp_get_max_threads() < 0;}\n' |
+  "$CC" -fopenmp -Werror=unknown-pragmas -x c - -o /dev/null; then
+  echo "ERROR: C compiler '$CC' ($("$CC" --version 2>&1 | head -1)) cannot build an OpenMP" \
+    "program with '#pragma omp error'. Set GH_MODULES to a compiler module with clang >= 18" \
+    "or gcc >= 12 for aarch64."
+  exit 2
+fi
+# the synthetic kernels are generated at build time
+command -v python3 > /dev/null || { echo "ERROR: python3 not found on $(hostname)"; exit 2; }
+gh_find_likwid_pin || true
+if [[ -z "${GH_CUDA:-}" ]] || ! gh_cuda_ok "$GH_CUDA"; then
+  echo "ERROR: no working native CUDA found on $(hostname). Set GH_CUDA=<cuda root>."
+  ls -d /usr/local/cuda* 2>&1
+  exit 2
+fi
+export LD_LIBRARY_PATH="$GH_CUDA/lib64:${LD_LIBRARY_PATH:-}"
+[[ -n "${LIKWID_PIN:-}" ]] || { echo "ERROR: no native likwid-pin found"; exit 2; }
+"$LIKWID_PIN" -c N:0 true > /dev/null || { echo "likwid-pin does not work here"; exit 2; }
+if [[ -z "${MYCFLAGS:-}" ]]; then
+  if echo 'int main(void){return 0;}' | "$CC" -march=native -x c - -o /dev/null 2> /dev/null; then
+    MYCFLAGS="-march=native"
+  else
+    MYCFLAGS="-mcpu=native"
+  fi
+fi
+
+echo "host: $(hostname), arch: $(uname -m), job: ${SLURM_JOB_ID:-none}, experiment: $EXP, seed: $SEED"
+echo "configs: $CONFIGS ($CONFIG_SET)"
+echo "repo: $REPO @ $(git -C "$REPO" rev-parse --short HEAD) ($(git -C "$REPO" rev-parse --abbrev-ref HEAD))"
+echo "CC=$CC ($("$CC" --version 2>&1 | head -1)), MYCFLAGS=$MYCFLAGS"
+echo "CUDA: $GH_CUDA ($("$GH_CUDA/bin/nvcc" --version 2>&1 | tail -1)), likwid-pin: $LIKWID_PIN"
+echo "python3: $(command -v python3) ($(python3 --version 2>&1))"
+lscpu | grep -E "Architecture|Model name"
+
+# ---------------------------------------------------------------------------
+# Build on the node
+# ---------------------------------------------------------------------------
+BUILDDIR="$RUNDIR/build_synth_${NODE}_${EXP}_${JOBTAG}"
+BUILDLOG="$RUNDIR/build_synth_${NODE}_${EXP}_${JOBTAG}.log"
+mkdir -p "$BUILDDIR"
+rsync -a --exclude '/swiftgpupack' --exclude '/swiftgpupack_*' \
+  --exclude '/buffer_check' --exclude '/synth/synth_kernel*' \
+  --exclude '/synth/generated.stamp' "$REPO/sim/" "$BUILDDIR/sim/"
+(
+  cd "$BUILDDIR/sim"
+  ./autogen.sh
+  CFLAGS="$MYCFLAGS" ./configure --with-particle-memory-layout=aos \
+    --with-particle-access=global-var --with-loop-split=none \
+    --with-buffer-layout=aos --with-cuda="$GH_CUDA" --enable-synth
+  grep "^CFLAGS =" Makefile
+  make -j 64
+) > "$BUILDLOG" 2>&1 || { tail -50 "$BUILDLOG"; exit 1; }
+EX="$BUILDDIR/sim/swiftgpupacksim_synth"
+{
+  echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+  echo "dirty_files_in_sim=$(git -C "$REPO" status --porcelain -- sim | wc -l)"
+  echo "built=$(date -Is) on $(hostname -s) ($JOBTAG)"
+  echo "CC=$CC $("$CC" --version 2>&1 | head -1)"
+  echo "configs=$CONFIGS"
+  echo "seed=$SEED"
+} >> "$RUNDIR/git_commit_${EXP}.txt"
+echo "build done: $EX"
+
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+load_snapshot() {
+  [[ -n "${LOAD_LOG:-}" ]] || return 0
+  {
+    echo "=== $(date -Is) $1"
+    uptime
+    ps -eo user,pcpu,pmem,etime,comm --sort=-pcpu | head -6
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv 2>&1
+  } >> "$LOAD_LOG"
+}
+
+export OMP_PROC_BIND=true
+export OMP_NUM_THREADS=$NTHREADS
+RUNLOG="$RUNDIR/synth_${EXP}${RESUME:+_${JOBTAG}}.log"
+cd "$BUILDDIR"
+load_snapshot "before $EXP"
+LOADPID=""
+if [[ -n "${LOAD_LOG:-}" ]]; then
+  (while sleep "${LOAD_EVERY:-900}"; do load_snapshot "during $EXP"; done) &
+  LOADPID=$!
+fi
+set +e
+"$LIKWID_PIN" --quiet -c N:0-$((NTHREADS - 1)) \
+  "$EX" --configs "$CONFIGS" --seed "$SEED" --out "$OUT" $RESUME \
+  -s 5 --noflush "$REPO/data/$DATANODE/$EXP" > "$RUNLOG" 2>&1
+rc=$?
+set -e
+[[ -n "$LOADPID" ]] && kill "$LOADPID" 2> /dev/null
+load_snapshot "after $EXP (exit $rc)"
+if [[ -n "${STATUS_FILE:-}" ]]; then
+  echo "finished=$(date -Is) $EXP exit $rc rows $(grep -c '^[0-9]' "$OUT" 2> /dev/null)" >> "$STATUS_FILE"
+fi
+tail -5 "$RUNLOG"
+[[ $rc -eq 0 ]] || { echo "swiftgpupacksim_synth failed (exit $rc)"; exit $rc; }
+echo "all done"

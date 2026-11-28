@@ -1,0 +1,6 @@
+# swiftgpupacksim_synth configurations for Grace Hopper EAGLE25_72threads (full set, same as dine2)
+# type layout buffer split nlist ('*' = all)
+# Floats only (the double set does not fit in the run budget). n values:
+# unpack-like 1-9, the real kernels (pack density 11, gradient 18, force ~20),
+# dense around one (16) and two (32) cache lines of floats, and 40 (160 B).
+float * * * 1,3,6,9,11,15,16,17,18,20,24,31,32,33,40
