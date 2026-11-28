@@ -41,4 +41,29 @@ swiftgpupack_CFLAGS = $(AM_CFLAGS) $(CUDA_CFLAGS) $(MYFLAGS)
 swiftgpupack_LDADD =  src/libswiftgpupacksim.la $(AM_LDFLAGS) $(EXTRA_LIBS) $(CUDA_LDFLAGS) $(CUDA_LIBS)
 
 # Non-standard files that should be part of the distribution.
-EXTRA_DIST = 
+# Synthetic kernel benchmark (configure --enable-synth); kernels are generated
+# by synth/generate_synth_kernels.py at build time.
+SYNTH_GENERATED = synth/synth_kernel_types.h synth/synth_kernel_table.c \
+	synth/synth_kernels_float_wide.c synth/synth_kernels_float_compact.c \
+	synth/synth_kernels_float_soa.c synth/synth_kernels_float_soastag.c \
+	synth/synth_kernels_double_wide.c synth/synth_kernels_double_soastag.c \
+	synth/synth_kernels_double_compact.c synth/synth_kernels_double_soa.c
+
+if BUILD_SYNTH
+bin_PROGRAMS += swiftgpupacksim_synth
+swiftgpupacksim_synth_SOURCES = synth/synth_main.c
+nodist_swiftgpupacksim_synth_SOURCES = $(SYNTH_GENERATED)
+swiftgpupacksim_synth_CFLAGS = $(AM_CFLAGS) -I$(top_srcdir)/synth -I$(top_builddir)/synth $(CUDA_CFLAGS) $(MYFLAGS)
+swiftgpupacksim_synth_LDADD = src/libswiftgpupacksim.la $(AM_LDFLAGS) $(EXTRA_LIBS) $(CUDA_LDFLAGS) $(CUDA_LIBS)
+BUILT_SOURCES = $(SYNTH_GENERATED)
+CLEANFILES = $(SYNTH_GENERATED) synth/generated.stamp
+
+synth/generated.stamp: $(top_srcdir)/synth/generate_synth_kernels.py
+	@mkdir -p synth
+	cd synth && $(PYTHON3) $(abs_top_srcdir)/synth/generate_synth_kernels.py --outdir .
+	touch $@
+
+$(SYNTH_GENERATED): synth/generated.stamp
+endif
+
+EXTRA_DIST = synth/generate_synth_kernels.py synth/synth_main.c 

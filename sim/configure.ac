@@ -1054,6 +1054,22 @@ if test "$enable_buffer_dump" = "yes"; then
 fi
 
 
+AC_ARG_ENABLE([synth],
+   [AS_HELP_STRING([--enable-synth],
+     [Also build swiftgpupacksim_synth: synthetic pack/unpack kernels (n float or double fields, wide/compact/soa particles, aos/soa buffers, several loop splits) replayed on the logged events. Needs python3 to generate the kernels. Does not change swiftgpupack. @<:@no/yes@:>@]
+   )],
+   [enable_synth="$enableval"],
+   [enable_synth="no"]
+)
+if test "$enable_synth" = "yes"; then
+  AC_PATH_PROG([PYTHON3], [python3])
+  if test -z "$PYTHON3"; then
+    AC_MSG_ERROR([--enable-synth needs python3 to generate the synthetic kernels])
+  fi
+fi
+AM_CONDITIONAL([BUILD_SYNTH], [test "$enable_synth" = "yes"])
+
+
 # Handle .in files.
 AC_CONFIG_FILES([Makefile src/Makefile tests/Makefile])
 
