@@ -89,9 +89,12 @@ def noise(df):
     for d in DIRS:
         r = []
         for _, row in df[df["same_as"] == "bp"].iterrows():
-            b = base.loc[(row["type"], row["layout"], row["buffer"], row["n"]), f"{d}_ms"]
-            r.append(abs(row[f"{d}_ms"] / b - 1))
-        out[d] = np.array(r)
+            k = (row["type"], row["layout"], row["buffer"], row["n"])
+            if k not in base.index:
+                continue  # reference not measured (incomplete file)
+            r.append((row["n"], abs(row[f"{d}_ms"] / base.loc[k, f"{d}_ms"] - 1)))
+        out[d] = np.array([x for _, x in r])
+        out[d + "_n"] = np.array([n for n, _ in r])
     return out
 
 
@@ -145,13 +148,16 @@ def crossovers(df, exp, nz):
                     for n in ns:
                         c = q[(q["n"] == n) & (q["same_as"] == "")]
                         c = c.sort_values(f"{d}_ms")
+                        if c.empty:
+                            continue
                         w, tw = c.iloc[0]["split"], c.iloc[0][f"{d}_ms"]
                         if len(c) > 1:
                             ru, tr = c.iloc[1]["split"], c.iloc[1][f"{d}_ms"]
                             margin = tr / tw - 1
                         else:
                             ru, margin = "", np.nan
-                        tb = c[c["split"] == "bp"][f"{d}_ms"].iloc[0]
+                        cb = c[c["split"] == "bp"][f"{d}_ms"]
+                        tb = cb.iloc[0] if len(cb) else np.nan
                         for s in first_win:
                             cs = c[c["split"] == s]
                             if first_win[s] is None and len(cs) and \
@@ -163,7 +169,7 @@ def crossovers(df, exp, nz):
                                          buffer=buf, n=n, winner=w, runner_up=ru,
                                          margin=round(margin, 4) if np.isfinite(margin) else "",
                                          changed=int(changed), within_noise=int(tilde),
-                                         winner_over_bp=round(tw / tb, 4)))
+                                         winner_over_bp=round(tw / tb, 4) if np.isfinite(tb) else ""))
                         if changed:
                             changes.append(f"n={n}: {SPLIT_LABEL[prev]} -> {SPLIT_LABEL[w]} "
                                            f"({margin * 100:.1f}%{'~' if tilde else ''})")
@@ -255,10 +261,11 @@ def main():
         md.append(f"## {exp}")
         md.append("")
         for d in DIRS:
+            big = nz[d][nz[d + "_n"] >= 4]
             md.append(f"- noise {d}: max {nz[d].max() * 100:.1f}%, median "
                       f"{np.median(nz[d]) * 100:.1f}% ({len(nz[d])} identical-code pairs); "
-                      f"max over n >= 4: "
-                      f"{np.max(nz[d][df[df['same_as'] == 'bp']['n'].to_numpy() >= 4]) * 100:.1f}%")
+                      f"n >= 4: max {big.max() * 100:.1f}%, median {np.median(big) * 100:.1f}% "
+                      f"({len(big)} pairs)")
         md += ["", "| type | dir | layout | buffer | winner by n | changes (margin) | "
                "first n beating by-particle |", "|---|---|---|---|---|---|---|"]
         rows, m = crossovers(df, exp, nz)
