@@ -1,0 +1,97 @@
+#!/usr/bin/bash -l
+
+#SBATCH --job-name synth-d2
+#SBATCH --time 06:00:00
+#SBATCH --partition dine2
+#SBATCH --account do015
+#SBATCH --exclude=gc001,gc002,gc003
+#SBATCH --exclusive
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=64
+#SBATCH --output synth-d2_%j.out
+#SBATCH --error synth-d2_%j.err
+#SBATCH --mail-type=ALL
+## Run after another job:
+## #SBATCH --dependency=afterok:<jobid>
+
+# Synthetic pack/unpack kernels (swiftgpupacksim_synth) on dine2, one
+# experiment per job. Builds the executable on the node (-march=native), then
+# replays the 5-step logs of EXP once per configuration listed in CONFIGS, in
+# a shuffled order (SEED). Submit from the results directory:
+#
+#   cd $RESULTS/synth_dine2
+#   sbatch --export=ALL,EXP=Gresho256_64threads,REPO=/path/to/swiftgpupacksim job_synth_dine2.slm
+#   sbatch --export=ALL,EXP=EAGLE25_64threads,REPO=/path/to/swiftgpupacksim job_synth_dine2.slm
+#
+# CONFIGS defaults to $REPO/sim/synth/configs_dine2_<EAGLE25|Gresho256>.txt.
+# Results: <submit dir>/synth_<EXP>.csv (one row per configuration, written
+# as it finishes), synth_<EXP>.log, build_synth_dine2_<EXP>.log,
+# git_commit_<EXP>.txt. An existing CSV is never overwritten.
+
+set -e
+
+: "${EXP:?set EXP=EAGLE25_64threads or EXP=Gresho256_64threads}"
+: "${REPO:?set REPO to the swiftgpupacksim repository root}"
+
+NODE=dine2
+RUNDIR="${SLURM_SUBMIT_DIR:-$PWD}"
+CUDA=/cosma/local/Nvidia-hpc-sdk/2024_245/Linux_x86_64/24.5/cuda
+SEED="${SEED:-20261128}"
+CONFIGS="${CONFIGS:-$REPO/sim/synth/configs_${NODE}_${EXP%%_*}.txt}"
+OUT="$RUNDIR/synth_${EXP}.csv"
+[[ -f "$CONFIGS" ]] || { echo "no configuration file $CONFIGS"; exit 1; }
+[[ -e "$OUT" ]] && { echo "$OUT exists, not overwriting"; exit 1; }
+
+source "${MODULES_SCRIPT:-/cosma/apps/do015/dc-ibra4/swift_modules.sh}"
+module list
+# likwid-pin by path (no likwid module loads with intel_comp/2025.2.1), as
+# in job_buffer_layouts_dine2.slm
+LIKWID_PIN="${LIKWID_PIN:-/cosma/local/likwid/gnu_14.1.0/5.5.1/bin/likwid-pin}"
+[[ -x "$LIKWID_PIN" ]] || { echo "likwid-pin not found: $LIKWID_PIN"; exit 1; }
+
+echo "host: $(hostname), job: ${SLURM_JOB_ID:-none}, experiment: $EXP, seed: $SEED"
+echo "configs: $CONFIGS"
+echo "repo: $REPO @ $(git -C "$REPO" rev-parse --short HEAD) ($(git -C "$REPO" rev-parse --abbrev-ref HEAD))"
+lscpu | grep "Model name"
+
+# ---------------------------------------------------------------------------
+# Build: private in-tree copy of sim/, same compiler and flags as the
+# benchmark builds (configure picks icx -O3 -ipo -qopenmp with -march=native)
+# ---------------------------------------------------------------------------
+BUILDDIR="$RUNDIR/build_synth_${NODE}_${EXP}_${SLURM_JOB_ID:-local}"
+mkdir -p "$BUILDDIR"
+rsync -a --exclude '/swiftgpupack' --exclude '/swiftgpupack_*' \
+  --exclude '/buffer_check' --exclude '/synth/synth_kernel*' \
+  --exclude '/synth/generated.stamp' "$REPO/sim/" "$BUILDDIR/sim/"
+(
+  cd "$BUILDDIR/sim"
+  ./autogen.sh
+  CFLAGS="-march=native" ./configure --with-particle-memory-layout=aos \
+    --with-particle-access=global-var --with-loop-split=none \
+    --with-buffer-layout=aos --with-cuda="$CUDA" --enable-synth
+  grep "^CFLAGS =" Makefile
+  make -j 32
+) > "$RUNDIR/build_synth_${NODE}_${EXP}.log" 2>&1 ||
+  { tail -50 "$RUNDIR/build_synth_${NODE}_${EXP}.log"; exit 1; }
+EX="$BUILDDIR/sim/swiftgpupacksim_synth"
+{
+  echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+  echo "dirty_files_in_sim=$(git -C "$REPO" status --porcelain -- sim | wc -l)"
+  echo "built=$(date -Is) on $(hostname -s)"
+  echo "configs=$CONFIGS"
+  echo "seed=$SEED"
+} > "$RUNDIR/git_commit_${EXP}.txt"
+echo "build done: $EX"
+
+# ---------------------------------------------------------------------------
+# Run: 64 threads pinned like the real runs
+# ---------------------------------------------------------------------------
+export OMP_PROC_BIND=true
+export OMP_NUM_THREADS=64
+cd "$BUILDDIR"
+"$LIKWID_PIN" --quiet -c N:0-$((OMP_NUM_THREADS - 1)) \
+  "$EX" --configs "$CONFIGS" --seed "$SEED" --out "$OUT" \
+  -s 5 --noflush "$REPO/data/$NODE/$EXP" > "$RUNDIR/synth_${EXP}.log" 2>&1
+tail -5 "$RUNDIR/synth_${EXP}.log"
+echo "all done"

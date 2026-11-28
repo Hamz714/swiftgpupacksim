@@ -1,0 +1,5 @@
+# swiftgpupacksim_synth configurations for dine2 Gresho256_64threads
+# type layout buffer split nlist ('*' = all)
+# Full float set and full double set.
+float * * * 1-40
+double * * * 1-20
