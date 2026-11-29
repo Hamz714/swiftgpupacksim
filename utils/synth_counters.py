@@ -95,6 +95,9 @@ def main():
     os.makedirs(outdir, exist_ok=True)
     meta, plain = read_timing(os.path.join(a.indir, "timing_plain.csv"))
     parts = float(meta["event particles"])  # pack + unpack particles of one replay
+    direction = meta.get("direction", "both")
+    if direction in ("pack", "unpack"):
+        parts /= 2  # one direction only (pack and unpack events have the same particles)
     df = plain[KEY + ["n_loops", "pack_ms", "unpack_ms", "elem_size"]].copy()
     df["time_s"] = (df["pack_ms"] + df["unpack_ms"]) / 1e3
     for g in GROUPS:
@@ -143,6 +146,8 @@ def main():
                      ("L1D_PEND_MISS_PENDING", "pending_miss_cyc_per_field")]:
         if has(f"CUSTOM:{ev}"):
             out[name] = sub(f"CUSTOM:{ev}") / fields
+    if has("CUSTOM:INSTR_RETIRED_ANY"):
+        out["instr_per_field"] = sub("CUSTOM:INSTR_RETIRED_ANY") / fields
     for g in GROUPS:
         if has(f"{g}:CPU_CLK_UNHALTED_CORE"):
             out["core_cyc_per_field"] = sub(f"{g}:CPU_CLK_UNHALTED_CORE") / fields
@@ -153,10 +158,12 @@ def main():
     out = out.sort_values(["layout", "buffer", "split", "n"])
     out.to_csv(os.path.join(outdir, "counters_table.csv"), index=False)
     cols = [c for c in out.columns if c not in ("type", "pack_ms", "unpack_ms")]
-    L = ["# Synthetic kernels, dine2 EAGLE25_64threads: hardware counters per configuration", "",
+    L = ["# Synthetic kernels, dine2 EAGLE25_64threads: hardware counters per configuration "
+         f"(direction: {direction})", "",
          f"Counts minus the null configuration; per moved byte = / ({parts:.4g} particles "
-         "(pack + unpack) x n x 4 B); per field = / (particles x n). Counters cover pack + unpack "
-         "together. time_s = pack + unpack kernel time summed over threads, plain run.", "",
+         f"({direction}) x n x 4 B); per field = / (particles x n). time_s = kernel time of the "
+         "measured direction(s) summed over threads, plain run (the other direction runs an "
+         "empty kernel when direction != both).", "",
          "baseline (null) per replay: " + ", ".join(
              f"{c.split(':', 1)[1]} {base[c]:.3g}" for c in df.columns
              if ":" in c and not c.endswith("time_s") and np.isfinite(base[c]) and base[c] > 0
@@ -180,6 +187,7 @@ METRICS = [("ns_per_field", "time [ns per field]"),
            ("fb_full_cyc_per_field", "fill buffer full cyc / field"),
            ("pending_miss_cyc_per_field", "pending L1D misses / field"),
            ("split_loads_per_field", "split loads / field"),
+           ("instr_per_field", "instructions / field"),
            ("st_fwd_blocks_per_field", "store-forward blocks / field")]
 
 
