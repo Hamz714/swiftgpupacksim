@@ -1,0 +1,20 @@
+# swiftgpupacksim_synth configurations for the hardware-counter job (dine2 EAGLE25_64threads)
+# null: empty kernels, same replay (counter baseline)
+null * * * *
+# (a) compact particles + SoA buffer: stream count vs n
+float compact soa bp 6,16,24,40
+float compact soa k4 6,16,24,40
+float compact soa be 6,16,24,40
+# (b) soa particles + SoA buffer, pack: by-element wins n = 3-9, groups of 16 from n = 17
+float soa soa be 9,17,40
+float soa soa bp 9,17,40
+float soa soa k16 17,24,40
+# (c) soa cliff: unpack by-particle, AoS buffer, soa vs soastag
+float soa aos bp 11,16,24
+float soastag aos bp 11,16,24
+# (d) pack groups of 16, SoA buffer: soa vs soastag
+float soastag soa k16 24,40
+# (e) control and (f) outlier: wide + AoS buffer
+float wide aos bp 6,16,40
+float wide aos be 6,16,40
+float wide aos k4 6

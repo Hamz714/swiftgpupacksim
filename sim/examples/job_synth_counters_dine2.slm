@@ -1,0 +1,153 @@
+#!/usr/bin/bash -l
+
+#SBATCH --job-name synctr-d2
+#SBATCH --time 05:00:00
+#SBATCH --partition dine2
+#SBATCH --account do015
+#SBATCH --exclude=gc001,gc002,gc003
+#SBATCH --exclusive
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=64
+#SBATCH --output synctr-d2_%j.out
+#SBATCH --error synctr-d2_%j.err
+#SBATCH --mail-type=ALL
+## Run after another job:
+## #SBATCH --dependency=afterok:<jobid>
+
+# Hardware counters for the synthetic kernels on dine2 (EAGLE25_64threads).
+# Builds two executables on the node: a plain one (as job_synth_dine2.slm)
+# and one with LIKWID marker regions (configure --with-synth-likwid), one
+# region per configuration around its replay; the log reading and set-up are
+# outside the regions. Then runs the configuration list
+#   1. plain (likwid-pin, no counters)  -> timing_plain.csv
+#   2. likwid-perfctr -m with the groups MEM, L3, L2 and a custom event set
+#      built from the events this node has (fill-buffer-full cycles, split
+#      loads, store-forwarding blocks, pending L1D misses)
+#      -> counters_<group>.csv + timing_<group>.csv
+# all with the same seed (same order). The "null" configuration (empty
+# kernels, same replay) is the baseline to subtract.
+#
+#   cd <RESULTS>/synth_dine2_counters
+#   sbatch --export=ALL,REPO=/path/to/swiftgpupacksim job_synth_counters_dine2.slm
+#
+# Steps whose output exists are skipped (resubmit after a time-out).
+
+set -e
+
+: "${REPO:?set REPO to the swiftgpupacksim repository root}"
+
+NODE=dine2
+EXP="${EXP:-EAGLE25_64threads}"
+RUNDIR="${SLURM_SUBMIT_DIR:-$PWD}"
+CUDA=/cosma/local/Nvidia-hpc-sdk/2024_245/Linux_x86_64/24.5/cuda
+LIKWID="${LIKWID:-/cosma/local/likwid/gnu_14.1.0/5.5.1}"
+SEED="${SEED:-20261129}"
+CONFIGS="${CONFIGS:-$REPO/sim/synth/configs_dine2_EAGLE25_counters.txt}"
+GROUPS_TO_RUN="${GROUPS_TO_RUN:-MEM L3 L2 CUSTOM}"
+CUSTOM_CANDIDATES="L1D_PEND_MISS_FB_FULL MEM_INST_RETIRED_SPLIT_LOADS LD_BLOCKS_STORE_FORWARD L1D_PEND_MISS_PENDING"
+JOBTAG="${SLURM_JOB_ID:-local}"
+
+source "${MODULES_SCRIPT:-/cosma/apps/do015/dc-ibra4/swift_modules.sh}"
+module list
+LIKWID_PIN="$LIKWID/bin/likwid-pin"
+PERFCTR="$LIKWID/bin/likwid-perfctr"
+[[ -x "$LIKWID_PIN" && -x "$PERFCTR" ]] || { echo "likwid not found in $LIKWID"; exit 1; }
+
+echo "host: $(hostname), job: $JOBTAG, experiment: $EXP, seed: $SEED"
+echo "configs: $CONFIGS"
+echo "repo: $REPO @ $(git -C "$REPO" rev-parse --short HEAD) ($(git -C "$REPO" rev-parse --abbrev-ref HEAD))"
+lscpu | grep "Model name"
+mkdir -p "$RUNDIR"
+cd "$RUNDIR"
+
+# ---------------------------------------------------------------------------
+# likwid on this node: groups, events, access
+# ---------------------------------------------------------------------------
+"$PERFCTR" -a > "likwid_groups_${JOBTAG}.txt" 2>&1 || true
+"$PERFCTR" -e > "likwid_events_${JOBTAG}.txt" 2>&1 || true
+head -30 "likwid_groups_${JOBTAG}.txt"
+PERFCTR_OK=1
+if ! "$PERFCTR" -C 0 -g L2 true > "likwid_access_test_${JOBTAG}.txt" 2>&1; then
+  PERFCTR_OK=0
+  echo "WARNING: likwid-perfctr cannot read counters on this node:"
+  cat "likwid_access_test_${JOBTAG}.txt"
+fi
+# custom event set from the candidates this node knows (general counters)
+CUSTOM="INSTR_RETIRED_ANY:FIXC0,CPU_CLK_UNHALTED_CORE:FIXC1"
+i=0
+for ev in $CUSTOM_CANDIDATES; do
+  if grep -qE "^${ev}[ ,]" "likwid_events_${JOBTAG}.txt"; then
+    CUSTOM="$CUSTOM,${ev}:PMC$i"
+    i=$((i + 1))
+  else
+    echo "event $ev not available"
+  fi
+done
+echo "custom event set: $CUSTOM"
+echo "$CUSTOM" > "custom_eventset_${JOBTAG}.txt"
+
+# ---------------------------------------------------------------------------
+# Builds (plain and with LIKWID markers)
+# ---------------------------------------------------------------------------
+build() { # <name> <extra configure flags>
+  local dir="$RUNDIR/build_$1_${JOBTAG}"
+  mkdir -p "$dir"
+  rsync -a --exclude '/swiftgpupack' --exclude '/swiftgpupack_*' \
+    --exclude '/buffer_check' --exclude '/synth/synth_kernel*' \
+    --exclude '/synth/generated.stamp' "$REPO/sim/" "$dir/sim/"
+  (
+    cd "$dir/sim"
+    ./autogen.sh
+    CFLAGS="-march=native" ./configure --with-particle-memory-layout=aos \
+      --with-particle-access=global-var --with-loop-split=none \
+      --with-buffer-layout=aos --with-cuda="$CUDA" --enable-synth $2
+    grep "^CFLAGS =" Makefile
+    make -j 32
+  ) > "$RUNDIR/build_$1_${JOBTAG}.log" 2>&1 || { tail -50 "$RUNDIR/build_$1_${JOBTAG}.log"; exit 1; }
+  echo "$dir/sim/swiftgpupacksim_synth"
+}
+EX_PLAIN="$(build plain "")"
+EX_LIKWID="$(build likwid "--with-synth-likwid=$LIKWID")"
+{
+  echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+  echo "dirty_files_in_sim=$(git -C "$REPO" status --porcelain -- sim | wc -l)"
+  echo "built=$(date -Is) on $(hostname -s) ($JOBTAG)"
+  echo "configs=$CONFIGS"
+  echo "seed=$SEED"
+  echo "likwid=$LIKWID"
+  echo "custom=$CUSTOM"
+} >> "$RUNDIR/git_commit.txt"
+echo "builds done"
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+export OMP_PROC_BIND=true
+export OMP_NUM_THREADS=64
+DATA="$REPO/data/$NODE/$EXP"
+ARGS=(--configs "$CONFIGS" --seed "$SEED" -s 5 --noflush "$DATA")
+
+if [[ ! -s timing_plain.csv ]]; then
+  echo "$(date -Is) plain run"
+  "$LIKWID_PIN" --quiet -c N:0-63 "$EX_PLAIN" --out timing_plain.csv "${ARGS[@]}" \
+    > run_plain_${JOBTAG}.log 2>&1
+  tail -2 run_plain_${JOBTAG}.log
+fi
+
+if [[ $PERFCTR_OK -ne 1 ]]; then
+  echo "no counter access: stopping after the plain run"
+  exit 3
+fi
+
+for g in $GROUPS_TO_RUN; do
+  [[ -s counters_$g.csv ]] && { echo "counters_$g.csv exists, skipping"; continue; }
+  gspec="$g"
+  [[ "$g" == "CUSTOM" ]] && gspec="$CUSTOM"
+  echo "$(date -Is) likwid-perfctr -g $gspec"
+  "$PERFCTR" -C N:0-63 -m -g "$gspec" -o "counters_$g.csv" \
+    "$EX_LIKWID" --out "timing_$g.csv" "${ARGS[@]}" > "run_${g}_${JOBTAG}.log" 2>&1 ||
+    { echo "perfctr run $g failed"; tail -20 "run_${g}_${JOBTAG}.log"; }
+  tail -2 "run_${g}_${JOBTAG}.log"
+done
+echo "$(date -Is) all done"
