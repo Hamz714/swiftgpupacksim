@@ -53,8 +53,8 @@ if BUILD_SYNTH
 bin_PROGRAMS += swiftgpupacksim_synth
 swiftgpupacksim_synth_SOURCES = synth/synth_main.c
 nodist_swiftgpupacksim_synth_SOURCES = $(SYNTH_GENERATED)
-swiftgpupacksim_synth_CFLAGS = $(AM_CFLAGS) -I$(top_srcdir)/synth -I$(top_builddir)/synth $(CUDA_CFLAGS) $(MYFLAGS)
-swiftgpupacksim_synth_LDADD = src/libswiftgpupacksim.la $(AM_LDFLAGS) $(EXTRA_LIBS) $(CUDA_LDFLAGS) $(CUDA_LIBS)
+swiftgpupacksim_synth_CFLAGS = $(AM_CFLAGS) -I$(top_srcdir)/synth -I$(top_builddir)/synth $(CUDA_CFLAGS) $(MYFLAGS) $(SYNTH_LIKWID_CFLAGS)
+swiftgpupacksim_synth_LDADD = src/libswiftgpupacksim.la $(AM_LDFLAGS) $(EXTRA_LIBS) $(CUDA_LDFLAGS) $(CUDA_LIBS) $(SYNTH_LIKWID_LIBS)
 BUILT_SOURCES = $(SYNTH_GENERATED)
 CLEANFILES = $(SYNTH_GENERATED) synth/generated.stamp
 

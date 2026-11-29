@@ -1069,6 +1069,29 @@ if test "$enable_synth" = "yes"; then
 fi
 AM_CONDITIONAL([BUILD_SYNTH], [test "$enable_synth" = "yes"])
 
+# LIKWID marker regions in swiftgpupacksim_synth (one per configuration)
+AC_ARG_WITH([synth-likwid],
+   [AS_HELP_STRING([--with-synth-likwid=<prefix>],
+      [Build swiftgpupacksim_synth with LIKWID marker regions (likwid installation prefix). Only affects swiftgpupacksim_synth.]
+   )],
+   [with_synth_likwid="$withval"],
+   [with_synth_likwid="no"]
+)
+SYNTH_LIKWID_CFLAGS=""
+SYNTH_LIKWID_LIBS=""
+if test "$with_synth_likwid" != "no"; then
+  if test "$enable_synth" != "yes"; then
+    AC_MSG_ERROR([--with-synth-likwid needs --enable-synth])
+  fi
+  if test ! -f "$with_synth_likwid/include/likwid-marker.h"; then
+    AC_MSG_ERROR([$with_synth_likwid/include/likwid-marker.h not found])
+  fi
+  SYNTH_LIKWID_CFLAGS="-DSYNTH_LIKWID -DLIKWID_PERFMON -I$with_synth_likwid/include"
+  SYNTH_LIKWID_LIBS="-L$with_synth_likwid/lib -Wl,-rpath,$with_synth_likwid/lib -llikwid"
+fi
+AC_SUBST([SYNTH_LIKWID_CFLAGS])
+AC_SUBST([SYNTH_LIKWID_LIBS])
+
 
 # Handle .in files.
 AC_CONFIG_FILES([Makefile src/Makefile tests/Makefile])

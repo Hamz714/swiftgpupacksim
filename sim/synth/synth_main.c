@@ -64,6 +64,30 @@
 #include "swift_placeholders/timers.h"
 #include "synth_kernel_types.h"
 
+/* LIKWID marker regions around the replay of each configuration, only with
+ * configure --with-synth-likwid=<prefix> (defines SYNTH_LIKWID and
+ * LIKWID_PERFMON); without it the macros below do nothing. */
+#ifdef SYNTH_LIKWID
+#include <likwid-marker.h>
+#else
+#define LIKWID_MARKER_INIT
+#define LIKWID_MARKER_THREADINIT
+#define LIKWID_MARKER_REGISTER(name)
+#define LIKWID_MARKER_START(name)
+#define LIKWID_MARKER_STOP(name)
+#define LIKWID_MARKER_CLOSE
+#endif
+
+/*! Empty kernel: replays the events with the same locks, timers and calls
+ * but moves no data (counter baseline). Selected by a configuration line
+ * starting with "null". */
+static void synth_null_kernel(const ptrdiff_t first, const int count,
+                              const struct synth_buffer* buffer,
+                              const int pack_index) {}
+static const struct synth_kernel_entry synth_null_entry = {
+    "null", "null", "null", "null", 0, 4, 0, NULL, synth_null_kernel,
+    synth_null_kernel};
+
 #define SYNTH_PART_BUFFER_SIZE 1000000
 /* SoA field arrays 0..19 can hold doubles, 20..39 only floats */
 #define SYNTH_SOA_ELEM_SIZE(j) ((j) < SYNTH_NMAX_DOUBLE ? 8 : 4)
@@ -188,7 +212,7 @@ static const struct synth_kernel_entry** synth_select(const char* fname,
   for (int t = 0; t < synth_kernel_n_tables; t++)
     n_all += *synth_kernel_table_sizes[t];
   const struct synth_kernel_entry** sel =
-      malloc(n_all * sizeof(struct synth_kernel_entry*));
+      malloc((n_all + 1) * sizeof(struct synth_kernel_entry*));
   char lines[256][5][512];
   int n_lines = 0;
   if (fname[0]) {
@@ -208,6 +232,12 @@ static const struct synth_kernel_entry** synth_select(const char* fname,
     fclose(fp);
   }
   *n_sel = 0;
+  for (int l = 0; l < n_lines; l++) {
+    if (strcmp(lines[l][0], "null") == 0) {
+      sel[(*n_sel)++] = &synth_null_entry;
+      break;
+    }
+  }
   for (int t = 0; t < synth_kernel_n_tables; t++) {
     for (int k = 0; k < *synth_kernel_table_sizes[t]; k++) {
       const struct synth_kernel_entry* e = &synth_kernel_tables[t][k];
@@ -604,12 +634,20 @@ int main(int argc, char* argv[]) {
       malloc((size_t)n_omp * 6 * sizeof(struct synth_buffer));
   const ticks tic_all = getticks();
 
+  LIKWID_MARKER_INIT;
 #pragma omp parallel num_threads(n_omp)
   {
     const int tid = omp_get_thread_num();
+    LIKWID_MARKER_THREADINIT;
     /* 3 subtypes x (send, recv), allocated by the thread that uses them */
     struct synth_buffer* bufs = &all_bufs[tid * 6];
     for (int k = 0; k < 6; k++) synth_buffer_alloc(&bufs[k]);
+    /* one marker region per configuration, named cfg<run_order> */
+    char region[32];
+    for (int c = 0; c < n_sel; c++) {
+      snprintf(region, sizeof(region), "cfg%04d", c);
+      LIKWID_MARKER_REGISTER(region);
+    }
 #pragma omp barrier
 
     for (int c = -opt.warmup; c < n_sel; c++) {
@@ -626,6 +664,10 @@ int main(int argc, char* argv[]) {
       }
 #pragma omp barrier
 
+      if (c >= 0) {
+        snprintf(region, sizeof(region), "cfg%04d", c);
+        LIKWID_MARKER_START(region);
+      }
       for (int step = 0; step < nr_steps; step++) {
 #pragma omp for schedule(static, 1)
         for (int thread_id = 0; thread_id < nr_threads; thread_id++) {
@@ -678,6 +720,7 @@ int main(int argc, char* argv[]) {
         }
         /* implicit barrier of the omp for = end of step, like the real run */
       }
+      if (c >= 0) LIKWID_MARKER_STOP(region);
 
       if (opt.check) {
 #pragma omp critical
@@ -718,6 +761,7 @@ int main(int argc, char* argv[]) {
 
     for (int k = 0; k < 6; k++) synth_buffer_free(&bufs[k]);
   }
+  LIKWID_MARKER_CLOSE;
 
   fclose(out);
   if (opt.check) {
