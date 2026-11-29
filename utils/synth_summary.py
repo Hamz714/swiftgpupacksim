@@ -242,10 +242,19 @@ def main():
           "|---|---|---|---|---|---|---|---|---|"]
     tot = agr = 0
     per = {}
+    # stricter check: per-kernel noise of each case (turn-33 matrix .md)
+    clear_tot = clear_agr = split_said = split_said_noise = bp_said_clear = 0
+    KSHORT = {"pack/density": "pack d", "pack/gradient": "pack g", "pack/force": "pack f",
+              "unpack/density": "unpack d", "unpack/gradient": "unpack g", "unpack/force": "unpack f"}
     for e, df in data.items():
         for buf in ["aos", "soa"]:
             f = os.path.join(a.bestsplit_dir, f"dine2_index_{e}_64threads_{buf}-buffers_matrix.csv")
             mat = pd.read_csv(f)
+            kn = {}
+            for line in open(f.replace(".csv", ".md")):
+                if line.startswith("Per-kernel noise"):
+                    for k_, ks in KSHORT.items():
+                        kn[k_] = float(line.split(ks + " ")[1].split(",")[0])
             for _, row in mat.iterrows():
                 lay = row["layout"]
                 slay = LAYMAP.get(lay, "compact")
@@ -262,6 +271,15 @@ def main():
                     ok = CLASS[w] == real_cls
                     tot += 1
                     agr += ok
+                    real_r = float(cell.split()[1].rstrip("~"))
+                    clear = real != "by-particle" and real_r < 1 - kn[k]
+                    if clear:
+                        clear_tot += 1
+                        clear_agr += CLASS[w] == CLASS[real]
+                        bp_said_clear += w == "bp"
+                    if w != "bp":
+                        split_said += 1
+                        split_said_noise += (real == "by-particle" or real_r >= 1 - kn[k])
                     key = (e, buf, d)
                     per.setdefault(key, [0, 0])
                     per[key][0] += ok
@@ -269,7 +287,15 @@ def main():
                     L.append(f"| {e} | {buf} | {lay} | {k} | {neq} | {slay} n={nn} | {w} ({rv:.2f}) | "
                              f"{cell} | {'yes' if ok else 'no'} |")
     L += ["", f"**Agreement: {agr}/{tot}** split classes. By experiment/buffer/direction: "
-          + "; ".join(f"{e} {b} {d} {v[0]}/{v[1]}" for (e, b, d), v in per.items()), ""]
+          + "; ".join(f"{e} {b} {d} {v[0]}/{v[1]}" for (e, b, d), v in per.items()), "",
+          "Stricter check (per-kernel noise of each case from the turn-33 matrices): cells where the "
+          f"real best split beats by-particle by more than that kernel's noise: {clear_tot}; the rule "
+          f"predicts the class of that winner in **{clear_agr}/{clear_tot}** (in {bp_said_clear} of them it "
+          f"says by-particle). Cells where the rule says 'split' (synthetic winner not by-particle): "
+          f"{split_said}; in **{split_said_noise}** of them by-particle is within the per-kernel noise of the "
+          "real best (no real gain).", ""]
+    print(f"STRICT clear {clear_agr}/{clear_tot} (rule says bp in {bp_said_clear}); "
+          f"split said {split_said}, bp within noise {split_said_noise}")
     with open(os.path.join(a.outdir, "synth_summary_data.md"), "w") as fp:
         fp.write("\n".join(L) + "\n")
     print("\n".join(L[:3]))
