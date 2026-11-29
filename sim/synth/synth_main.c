@@ -105,6 +105,8 @@ struct synth_options {
   int check_events;
   int warmup;
   int resume;
+  /*! 0 both, 1 pack only, 2 unpack only (other direction: empty kernel) */
+  int direction;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -455,6 +457,9 @@ static void synth_usage(void) {
       "  --out <file>       CSV output (default synth_results.csv)\n"
       "  --seed <int>       seed of the shuffled run order (default 20261128)\n"
       "  --warmup <int>     warm-up replays before the measured ones (default 1)\n"
+      "  --direction <d>    pack, unpack or both (default): with pack (unpack) the\n"
+      "                     unpack (pack) events call an empty kernel (counters\n"
+      "                     of one direction only)\n"
       "  --resume           if --out exists (same seed), append and skip the\n"
       "                     configurations already in it\n"
       "  --check            correctness check instead of timing\n"
@@ -485,6 +490,14 @@ int main(int argc, char* argv[]) {
       opt.seed = strtoull(argv[++i], NULL, 10);
     } else if (strcmp(argv[i], "--warmup") == 0 && has_next) {
       opt.warmup = atoi(argv[++i]);
+    } else if (strcmp(argv[i], "--direction") == 0 && has_next) {
+      i++;
+      if (strcmp(argv[i], "pack") == 0)
+        opt.direction = 1;
+      else if (strcmp(argv[i], "unpack") == 0)
+        opt.direction = 2;
+      else if (strcmp(argv[i], "both") != 0)
+        error("--direction must be pack, unpack or both");
     } else if (strcmp(argv[i], "--resume") == 0) {
       opt.resume = 1;
     } else if (strcmp(argv[i], "--check") == 0) {
@@ -613,6 +626,8 @@ int main(int argc, char* argv[]) {
           nr_steps, params.nr_parts);
   fprintf(out, "# seed: %llu\n# configurations: %d\n# warmup: %d\n", opt.seed,
           n_sel, opt.warmup);
+  fprintf(out, "# direction: %s\n",
+          opt.direction == 1 ? "pack" : (opt.direction == 2 ? "unpack" : "both"));
   fprintf(out, "# soa buffer stagger: %d B\n# mode: %s\n",
           (int)GPU_BUFFER_SOA_STAGGER, opt.check ? "check" : "timing");
   fprintf(out, "# events: %lld\n# event particles: %lld\n", n_ev_total,
@@ -682,11 +697,11 @@ int main(int argc, char* argv[]) {
             if (opt.check) {
               synth_check_event(e, ev, b, &cnt, params.nr_parts);
             } else {
+              const synth_kernel_fn fn =
+                  pack ? (opt.direction == 2 ? synth_null_kernel : e->pack)
+                       : (opt.direction == 1 ? synth_null_kernel : e->unpack);
               const ticks tic = getticks();
-              if (pack)
-                e->pack(ev->part_offset, ev->count, b, ev->pack_index);
-              else
-                e->unpack(ev->part_offset, ev->count, b, ev->pack_index);
+              fn(ev->part_offset, ev->count, b, ev->pack_index);
               const ticks toc = getticks();
               atomic_add(&synth_timers[synth_timer(ev->task_type, ev->task_subtype)],
                          toc - tic);

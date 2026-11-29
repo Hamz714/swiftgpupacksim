@@ -1,0 +1,18 @@
+# swiftgpupacksim_synth configurations for the pack-only counter job (--direction pack)
+null * * * *
+# (a) stream count: compact and soa/soastag particles + SoA buffer
+float compact soa bp 6,16,24,40
+float compact soa k4 6,16,24,40
+float compact soa be 6,16,24,40
+float soastag soa bp 17,40
+float soastag soa be 17,40
+# (b) soa + SoA buffer: by-element n = 3-9, groups of 16 from n = 17
+float soa soa be 9,17,40
+float soa soa bp 9,17,40
+float soa soa k16 17,24,40
+# (d) groups of 16, SoA buffer: soa vs soastag
+float soastag soa k16 24,40
+# (f) wide + AoS buffer n = 6
+float wide aos bp 6
+float wide aos be 6
+float wide aos k4 6

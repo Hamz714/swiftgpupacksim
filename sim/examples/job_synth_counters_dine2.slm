@@ -31,6 +31,11 @@
 #   cd <RESULTS>/synth_dine2_counters
 #   sbatch --export=ALL,REPO=/path/to/swiftgpupacksim job_synth_counters_dine2.slm
 #
+# DIRECTION=pack (or unpack) runs only that direction's kernels (the other
+# direction calls an empty kernel), so the counters belong to one direction;
+# use another submit directory and e.g.
+# CONFIGS=$REPO/sim/synth/configs_dine2_EAGLE25_counters_pack.txt.
+#
 # Steps whose output exists are skipped (resubmit after a time-out).
 
 set -e
@@ -45,6 +50,7 @@ LIKWID="${LIKWID:-/cosma/local/likwid/gnu_14.1.0/5.5.1}"
 SEED="${SEED:-20261129}"
 CONFIGS="${CONFIGS:-$REPO/sim/synth/configs_dine2_EAGLE25_counters.txt}"
 GROUPS_TO_RUN="${GROUPS_TO_RUN:-MEM L3 L2 CUSTOM}"
+DIRECTION="${DIRECTION:-both}"
 CUSTOM_CANDIDATES="L1D_PEND_MISS_FB_FULL MEM_INST_RETIRED_SPLIT_LOADS LD_BLOCKS_STORE_FORWARD L1D_PEND_MISS_PENDING"
 JOBTAG="${SLURM_JOB_ID:-local}"
 
@@ -54,7 +60,7 @@ LIKWID_PIN="$LIKWID/bin/likwid-pin"
 PERFCTR="$LIKWID/bin/likwid-perfctr"
 [[ -x "$LIKWID_PIN" && -x "$PERFCTR" ]] || { echo "likwid not found in $LIKWID"; exit 1; }
 
-echo "host: $(hostname), job: $JOBTAG, experiment: $EXP, seed: $SEED"
+echo "host: $(hostname), job: $JOBTAG, experiment: $EXP, seed: $SEED, direction: $DIRECTION"
 echo "configs: $CONFIGS"
 echo "repo: $REPO @ $(git -C "$REPO" rev-parse --short HEAD) ($(git -C "$REPO" rev-parse --abbrev-ref HEAD))"
 lscpu | grep "Model name"
@@ -115,6 +121,7 @@ EX_LIKWID="$(build likwid "--with-synth-likwid=$LIKWID")"
   echo "built=$(date -Is) on $(hostname -s) ($JOBTAG)"
   echo "configs=$CONFIGS"
   echo "seed=$SEED"
+  echo "direction=$DIRECTION"
   echo "likwid=$LIKWID"
   echo "custom=$CUSTOM"
 } >> "$RUNDIR/git_commit.txt"
@@ -126,7 +133,7 @@ echo "builds done"
 export OMP_PROC_BIND=true
 export OMP_NUM_THREADS=64
 DATA="$REPO/data/$NODE/$EXP"
-ARGS=(--configs "$CONFIGS" --seed "$SEED" -s 5 --noflush "$DATA")
+ARGS=(--configs "$CONFIGS" --seed "$SEED" --direction "$DIRECTION" -s 5 --noflush "$DATA")
 
 if [[ ! -s timing_plain.csv ]]; then
   echo "$(date -Is) plain run"
