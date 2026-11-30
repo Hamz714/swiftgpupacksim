@@ -333,9 +333,8 @@ def plot_scatter(M, res, title, fname):
             ys.append(y)
         rho, p = spearmanr(xs, ys)
         rhos.append(rho)
-        ax.plot([], [], " ", label=rf"Spearman $\rho$ = {rho:.2f} (p = {p:.2g})")
-        ax.legend(loc="upper left", fontsize=9, handlelength=0, frameon=False)
-        ax.set_title(t, fontsize=12)
+        # Spearman value under the panel title, outside the data area
+        ax.set_title(t + "\n" + rf"Spearman $\rho$ = {rho:.2f} (p = {p:.2g})", fontsize=11)
         ax.grid(alpha=0.3)
         ax.axhline(1.0, color="k", lw=0.8, ls="--")
         if k >= 3:
@@ -348,7 +347,7 @@ def plot_scatter(M, res, title, fname):
     fig.legend(h, LAYOUTS, ncol=5, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.88))
     fig.suptitle(title + "\nby-particle kernel time vs modelled cache lines per particle, "
                  "one point per particle layout", fontsize=10, y=0.995)
-    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.08, top=0.84, wspace=0.18, hspace=0.25)
+    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.08, top=0.82, wspace=0.18, hspace=0.35)
     fig.savefig(fname, dpi=mydpi, bbox_inches="tight")
     plt.close(fig)
     print("written", fname)
@@ -405,8 +404,8 @@ def main():
             for buffer in ["aos", "soa"]:
                 res, commits = read_buffer(os.path.join(args.results, prefix), buffer,
                                            experiment, nthreads)
-                title = (f"{machine}, {experiment}, {nthreads} threads, {buffer.upper()} buffers, "
-                         f"commit {','.join(sorted(commits))}")
+                title = (f"{machine}, {experiment}, {nthreads} threads, "
+                         f"{'AoS' if buffer == 'aos' else 'SoA'} buffers")
                 rhos = plot_scatter(M, res, title, os.path.join(
                     outdir, f"{prefix}_{exp}_{buffer}-buffers_lines_vs_time.png"))
                 S.append(f"| {machine} | {exp} | {buffer} | "

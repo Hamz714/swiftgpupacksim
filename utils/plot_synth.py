@@ -45,6 +45,7 @@ BUFFERS = ["aos", "soa"]
 DIRS = ["pack", "unpack"]
 LINE_FIELDS = {"float": [16, 32], "double": [8, 16]}
 COLORS = {s: plt.get_cmap("tab10")(i) for i, s in enumerate(SPLITS)}
+BUF_LABEL = {"aos": "AoS buffer", "soa": "SoA buffer"}
 
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -124,7 +125,7 @@ def plot_family(df, exp, t, d, buf, per_field, title, fname):
     axes[0].set_ylabel(("time / n [s per field]" if per_field else "time [s]")
                        + "\n(summed over threads)", fontsize=10)
     axes[0].legend(fontsize=8, ncol=1)
-    fig.suptitle(title + f"\n{d}, {buf.upper()} buffer; open markers: same code as by-particle "
+    fig.suptitle(title + f"\n{d}, {BUF_LABEL[buf]}; open markers: same code as by-particle "
                  f"(noise); dotted: 64 B line boundaries ({LINE_FIELDS[t][0]}, "
                  f"{LINE_FIELDS[t][1]} {t}s)", fontsize=10, y=1.02)
     fig.tight_layout()
@@ -199,25 +200,32 @@ def plot_cliff(dfs, fname):
         df = dfs[exp]
         for r, d in enumerate(["unpack", "pack"]):
             ax = axes[r, c]
-            for lay, ls in [("soa", "-"), ("soastag", "--")]:
+            # colour: split and buffer; soa: solid line, filled markers;
+            # soastag: dashed line, open markers
+            for lay, ls, fill in [("soa", "-", True), ("soastag", "--", False)]:
                 for s, mk in [("bp", "o"), ("be", "s")]:
-                    for buf, col in [("soa", "C0"), ("aos", "C3")]:
+                    for buf in ["soa", "aos"]:
+                        col = {("bp", "soa"): "C0", ("bp", "aos"): "C3",
+                               ("be", "soa"): "C2", ("be", "aos"): "C1"}[(s, buf)]
                         q = df[(df["type"] == "float") & (df["layout"] == lay) &
                                (df["split"] == s) & (df["buffer"] == buf)].sort_values("n")
-                        ax.plot(q["n"], q[f"{d}_ms"] / 1e3, ls=ls, marker=mk, markersize=3,
-                                color=col if s == "bp" else ("C2" if buf == "soa" else "C1"),
-                                label=f"{lay}, {SPLIT_LABEL[s]}, {buf} buf")
-            for xl in LINE_FIELDS["float"]:
-                ax.axvline(xl + 0.5, color="k", lw=0.8, ls=":")
+                        ax.plot(q["n"], q[f"{d}_ms"] / 1e3, ls=ls, marker=mk,
+                                markersize=4 if fill else 5, color=col,
+                                markerfacecolor=col if fill else "white", markeredgecolor=col,
+                                label=f"{lay} particles, {SPLIT_LABEL[s]}, {BUF_LABEL[buf]}")
+            for i, xl in enumerate(LINE_FIELDS["float"]):
+                ax.axvline(xl + 0.5, color="k", lw=0.8, ls=":",
+                           label="64 B cache-line boundaries (16 and 32 floats)" if i == 0 else None)
             ax.set_yscale("log")
             ax.set_title(f"{exp}: {d}, float", fontsize=11)
             ax.set_xlabel("n (moved fields = particle arrays)")
             ax.set_ylabel("time [s] (summed over threads)")
             ax.grid(alpha=0.3, which="both")
-    axes[0, 0].legend(fontsize=7, ncol=2)
-    fig.suptitle("soa particle arrays all at the same page offset (soa) vs shifted by j x 64 B "
-                 "(soastag)", fontsize=10)
-    fig.tight_layout()
+    h, lab = axes[0, 0].get_legend_handles_labels()
+    fig.suptitle("soa particle arrays all at the same page offset (soa: solid, filled markers) vs "
+                 "shifted by j x 64 B (soastag: dashed, open markers)", fontsize=11)
+    fig.tight_layout(rect=(0, 0.11, 1, 1))
+    fig.legend(h, lab, ncol=3, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.0))
     fig.savefig(fname, dpi=mydpi // 2, bbox_inches="tight")
     plt.close(fig)
 

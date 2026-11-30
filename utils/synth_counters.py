@@ -176,7 +176,9 @@ def main():
     with open(os.path.join(outdir, "counters_table.md"), "w") as fp:
         fp.write("\n".join(L) + "\n")
     print("written", os.path.join(outdir, "counters_table.md"))
-    plots(out, outdir)
+    run = {"pack": "pack only", "unpack": "unpack only"}.get(direction, "pack and unpack")
+    problem = os.path.basename(meta.get("data", "").rstrip("/")) or "?"
+    plots(out, outdir, f"dine2 synthetic kernels, {problem}, counter run: {run}")
     return out
 
 
@@ -191,7 +193,11 @@ METRICS = [("ns_per_field", "time [ns per field]"),
            ("st_fwd_blocks_per_field", "store-forward blocks / field")]
 
 
-def plots(out, outdir):
+BUF_LABEL = {"aos": "AoS buffer", "soa": "SoA buffer"}
+LINE_LABEL = "64 B cache-line boundaries (16 and 32 floats)"
+
+
+def plots(out, outdir, suptitle):
     mets = [m for m in METRICS if m[0] in out]
     # 1. per (layout, buffer) family: metric vs n, one line per split
     fams = [("compact", "soa"), ("soa", "soa"), ("wide", "aos")]
@@ -201,21 +207,32 @@ def plots(out, outdir):
         q = out[(out["layout"] == lay) & (out["buffer"] == buf)]
         for i, (m, lab) in enumerate(mets):
             ax = axes[i, j]
-            for s in ["bp", "k4", "k16", "be"]:
+            for c, s in enumerate(["bp", "k4", "k16", "be"]):
                 qs = q[q["split"] == s].sort_values("n")
                 if len(qs):
-                    ax.plot(qs["n"], qs[m], marker="o", ms=3, label=SPLIT_LABEL[s])
+                    ax.plot(qs["n"], qs[m], marker="o", ms=3, color=f"C{c}",
+                            label=SPLIT_LABEL[s])
             for x in (16, 32):
-                ax.axvline(x + 0.5, color="k", lw=0.7, ls=":")
+                ax.axvline(x + 0.5, color="k", lw=0.7, ls=":",
+                           label=LINE_LABEL if x == 16 else None)
             ax.grid(alpha=0.3)
             if j == 0:
-                ax.set_ylabel(lab, fontsize=9)
+                ax.set_ylabel(lab, fontsize=11)
             if i == 0:
-                ax.set_title(f"{lay} particles, {buf.upper()} buffer", fontsize=10)
+                ax.set_title(f"{lay} particles, {BUF_LABEL[buf]}", fontsize=12)
             if i == len(mets) - 1:
-                ax.set_xlabel("n")
-        axes[0, j].legend(fontsize=7)
-    fig.tight_layout()
+                ax.set_xlabel("n (moved fields)", fontsize=11)
+    # one shared legend: splits and the dotted lines
+    hl = {}
+    for ax in axes[0]:
+        for h, lab in zip(*ax.get_legend_handles_labels()):
+            hl.setdefault(lab, h)
+    fig.suptitle(suptitle, fontsize=13)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.99))
+    order = [SPLIT_LABEL[s] for s in ["bp", "k4", "k16", "be"]] + [LINE_LABEL]
+    keys = [k for k in order if k in hl]
+    fig.legend([hl[k] for k in keys], keys, ncol=len(keys), fontsize=10,
+               loc="lower center", bbox_to_anchor=(0.5, 0.0))
     fig.savefig(os.path.join(outdir, "counters_vs_n.png"), dpi=mydpi // 2, bbox_inches="tight")
     plt.close(fig)
     # 2. soa vs soastag ratios (cliff and the pack surprise)
@@ -225,7 +242,7 @@ def plots(out, outdir):
         b_ = out[(out["layout"] == "soastag") & (out["buffer"] == buf) & (out["split"] == s)]
         mm = a_.merge(b_, on=["n"], suffixes=("_soa", "_stag"))
         for _, r in mm.iterrows():
-            pairs.append((f"{buf} buf {SPLIT_LABEL[s]} n={int(r['n'])}",
+            pairs.append((f"{BUF_LABEL[buf]}, {SPLIT_LABEL[s]}, n = {int(r['n'])}",
                           {m: r[f"{m}_soa"] / r[f"{m}_stag"] for m, _ in mets}))
     if pairs:
         fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -233,31 +250,39 @@ def plots(out, outdir):
         for i, (lab, d) in enumerate(pairs):
             ax.plot(x, [d[m] for m, _ in mets], marker="o", label=lab)
         ax.set_xticks(x)
-        ax.set_xticklabels([l for _, l in mets], rotation=30, ha="right", fontsize=8)
+        ax.set_xticklabels([l for _, l in mets], rotation=30, ha="right", fontsize=10)
         ax.set_yscale("log")
         ax.axhline(1, color="k", lw=0.8, ls="--")
-        ax.set_ylabel("soa / soastag")
+        ax.set_ylabel("soa / soastag", fontsize=11)
         ax.grid(alpha=0.3, which="both")
         ax.legend(fontsize=8)
-        ax.set_title("soa vs soastag particles: time and counters (ratio)", fontsize=10)
+        ax.set_title(suptitle + "\nsoa vs soastag particles: time and counters (ratio)",
+                     fontsize=11)
         fig.tight_layout()
         fig.savefig(os.path.join(outdir, "soa_vs_soastag_counters.png"), dpi=mydpi // 2,
                     bbox_inches="tight")
         plt.close(fig)
     # 3. time vs each counter over all configurations (which counter tracks time)
-    fig, axes = plt.subplots(1, len(mets) - 1, figsize=(3.6 * (len(mets) - 1), 3.6), squeeze=False)
+    ncol = 4
+    nrow = -(-(len(mets) - 1) // ncol)
+    fig, axes = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 4.0 * nrow), squeeze=False)
+    for ax in axes.flat[len(mets) - 1:]:
+        ax.set_visible(False)
     for i, (m, lab) in enumerate(mets[1:]):
-        ax = axes[0, i]
+        ax = axes[i // ncol, i % ncol]
         for lay, mk in [("wide", "o"), ("compact", "s"), ("soa", "^"), ("soastag", "v")]:
             q = out[out["layout"] == lay]
             ax.plot(q[m], q["ns_per_field"], linestyle="none", marker=mk, ms=5, label=lay)
         r = out[["ns_per_field", m]].corr(method="spearman").iloc[0, 1]
-        ax.set_title(f"{lab}\nSpearman {r:.2f}", fontsize=9)
-        ax.set_xlabel(lab, fontsize=8)
+        ax.set_title(f"{lab}\nSpearman {r:.2f}", fontsize=11)
+        ax.set_xlabel(lab, fontsize=11)
         ax.grid(alpha=0.3)
+        if i % ncol == 0:
+            ax.set_ylabel("time [ns per field]", fontsize=11)
         if i == 0:
-            ax.set_ylabel("time [ns per field]")
-            ax.legend(fontsize=7)
+            ax.legend(fontsize=10, title="particles", title_fontsize=10)
+    fig.suptitle(suptitle + "\ntime per field vs each counter, one point per configuration",
+                 fontsize=13)
     fig.tight_layout()
     fig.savefig(os.path.join(outdir, "time_vs_counters.png"), dpi=mydpi // 2, bbox_inches="tight")
     plt.close(fig)

@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 import matplotlib
 from matplotlib import pyplot as plt
+from matplotlib import ticker
 
 matplotlib.use("Agg")
 from plotting_utils import mymplparams, mydpi  # noqa: E402
@@ -56,6 +57,7 @@ CLASS = {"bp": "by-particle", "be": "by-element", "k4": "grouped", "k8": "groupe
          "by-element": "by-element", "by-type": "grouped", "by-struct": "grouped",
          "by-struct-and-type": "grouped"}
 LAYMAP = {"aos": "wide", "upstream": "wide", "random-order": "wide", "soa": "soa"}
+SNAME = {"be": "by-element", "k4": "groups of 4", "k8": "groups of 8", "k16": "groups of 16"}
 KERNELS = ["pack/density", "pack/gradient", "pack/force", "unpack/density",
            "unpack/gradient", "unpack/force"]
 
@@ -197,15 +199,19 @@ def main():
                  f"max ratio {cf[buf][2]:.2f} / {cd[buf][2]:.2f}")
     L.append("")
     # figure: cliff floats vs doubles (by count), and be/bp float vs double vs bytes
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
+    fig, axes = plt.subplots(1, 2, figsize=(15, 4.2))
     for t, mk in [("float", "o"), ("double", "s")]:
         for buf, ls in [("aos", "-"), ("soa", "--")]:
             rr = cliff_onset(G, t)[buf][3]
-            axes[0].plot(rr.index, rr.values, marker=mk, ms=3, ls=ls, label=f"{t}, {buf} buffer")
-    axes[0].axhline(1.5, color="k", lw=0.7, ls=":")
+            axes[0].plot(rr.index, rr.values, marker=mk, ms=3, ls=ls,
+                         label=f"{t}, {'AoS' if buf == 'aos' else 'SoA'} buffer")
+    axes[0].axhline(1.5, color="k", lw=0.7, ls=":", label="1.5: cliff onset threshold")
     axes[0].set_xlabel("n (number of particle arrays)")
     axes[0].set_ylabel("unpack t(soa) / t(soastag), by-particle")
     axes[0].set_yscale("log")
+    # plain numbers on the log axis (2, 3, 4, ... instead of 4 x 10^0)
+    axes[0].yaxis.set_major_formatter(ticker.FormatStrFormatter("%g"))
+    axes[0].yaxis.set_minor_formatter(ticker.FormatStrFormatter("%g"))
     axes[0].legend(fontsize=8)
     axes[0].grid(alpha=0.3, which="both")
     axes[0].set_title("Gresho256: soa cliff vs number of arrays", fontsize=10)
@@ -218,13 +224,15 @@ def main():
             if r is None or s not in r:
                 continue
             axes[1].plot(r.index * es, r[s], marker=mk, ms=3, color=col,
-                         ls="-" if t == "float" else "--", label=f"{d} {lay}/{buf} {s} ({t})")
+                         ls="-" if t == "float" else "--",
+                         label=f"{d}, {lay} particles, SoA buffer, {SNAME[s]} ({t})")
     for x in (64, 128):
-        axes[1].axvline(x, color="k", lw=0.7, ls=":")
+        axes[1].axvline(x, color="k", lw=0.7, ls=":",
+                        label="64 B and 128 B (1 and 2 cache lines)" if x == 64 else None)
     axes[1].axhline(1, color="k", lw=0.7)
     axes[1].set_xlabel("bytes moved per particle (n x element size)")
     axes[1].set_ylabel("t(split) / t(by-particle)")
-    axes[1].legend(fontsize=7)
+    axes[1].legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1.0))
     axes[1].grid(alpha=0.3)
     axes[1].set_title("Gresho256: floats (solid) vs doubles (dashed) over bytes", fontsize=10)
     fig.tight_layout()

@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 # paper-style plots, so the 6 kernel times sum exactly to their "total"
 from plot_buffer_layouts_paperstyle import (read_buffer, noise_pairs, series_style, SPLITS,
                                             SPLIT_LABEL, LAYOUTS, TASKS, REF_LAYOUT, REF_SPLIT,
-                                            SAME_CODE, SAME_CODE_NOTE)
+                                            SAME_CODE)
 from plotting_utils import mydpi
 
 parser = argparse.ArgumentParser(
@@ -59,6 +59,10 @@ KERNEL_SHORT = {"pack/density": "pack d", "pack/gradient": "pack g", "pack/force
                 "unpack/density": "unpack d", "unpack/gradient": "unpack g",
                 "unpack/force": "unpack f"}
 NTOP = 3
+BUF_LABEL = {"aos": "AoS buffers", "soa": "SoA buffers"}
+OPEN_MARKER_NOTE = ("open markers: splits that compile to identical code (aos/upstream/random-order: "
+                    "by-struct = by-particle, by-struct-and-type = by-type; soa: by-struct and "
+                    "by-struct-and-type = by-element)")
 
 
 def candidates(layout):
@@ -117,7 +121,7 @@ def plot_best_total(res, an, title, fname):
     ax.set_xticks(x)
     ax.set_xticklabels(ls, rotation=30, ha="right")
     ax.set_xlabel("particle memory layout")
-    ax.set_ylabel(r"$t_{\rm total} / t_{\rm total}$(AoS particles, by-particle)")
+    ax.set_ylabel("total time / ref (aos particles, by-particle)")
     ax.grid(alpha=0.3)
     ax.legend(ncol=2, fontsize=9, loc="lower left", bbox_to_anchor=(0, 1.0))
     ax.set_title(title + "\nreference: AoS particles, by-particle loop, same buffer layout; "
@@ -154,8 +158,7 @@ def plot_per_kernel(res, an, title, fname):
         ax.set_title(task, fontsize=12)
         ax.grid(alpha=0.3)
         if k % 3 == 0:
-            ax.set_ylabel(r"$t_{\rm kernel} / t_{\rm kernel}$(AoS particles, by-particle)",
-                          fontsize=10)
+            ax.set_ylabel("kernel time / ref (aos particles, by-particle)", fontsize=10)
         if k >= 3:
             ax.set_xticks(x)
             ax.set_xticklabels([SPLIT_LABEL[s] for s in SPLIT_ORDER], rotation=30, ha="right")
@@ -164,7 +167,7 @@ def plot_per_kernel(res, an, title, fname):
     fig.legend(h, lab, ncol=5, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.815))
     fig.suptitle(title + "\nper kernel, reference: same kernel for AoS particles, by-particle "
                  f"loop, same buffer layout; thick: {NTOP} smallest best_total"
-                 "\nopen markers: " + SAME_CODE_NOTE.replace("\n", " "), fontsize=10, y=0.995)
+                 "\n" + OPEN_MARKER_NOTE, fontsize=10, y=0.995)
     fig.subplots_adjust(left=0.06, right=0.99, bottom=0.12, top=0.80, wspace=0.18, hspace=0.15)
     fig.savefig(fname, dpi=mydpi, bbox_inches="tight")
     plt.close(fig)
@@ -232,7 +235,9 @@ if __name__ == "__main__":
             if n == 0 or REF_LAYOUT not in res[REF_SPLIT]:
                 print(f"skipping {exp} {buffer}: no results / no reference")
                 continue
-            title = (f"{label}, {experiment}, {nthreads} threads, {buffer.upper()} buffers, "
+            # plot titles: no commit; the markdown tables keep it
+            ptitle = f"{label}, {experiment}, {nthreads} threads, {BUF_LABEL[buffer]} ({n} runs)"
+            title = (f"{label}, {experiment}, {nthreads} threads, {BUF_LABEL[buffer]}, "
                      f"commit {','.join(sorted(commits)) or 'unknown'} ({n} runs)")
             an, noise, knoise = analyse(res)
             # check: the 6 by-particle kernels sum to the paper-style total
@@ -243,8 +248,8 @@ if __name__ == "__main__":
             print(f"CHECK {machine} {exp} {buffer}: max |sum of 6 by-particle kernels - total| "
                   f"= {d_mem:.3g} ms; vs paper-style summary (0.1 s rounding) = {d_txt:.3g} s")
             base = os.path.join(args.outdir, f"{name}_{exp}_{buffer}-buffers")
-            plot_best_total(res, an, title, f"{base}_best_total.png")
-            plot_per_kernel(res, an, title, f"{base}_per_kernel.png")
+            plot_best_total(res, an, ptitle, f"{base}_best_total.png")
+            plot_per_kernel(res, an, ptitle, f"{base}_per_kernel.png")
             write_matrix(res, an, noise, knoise, title, base)
             summ[(exp, buffer)] = dict(res=res, an=an, noise=noise, title=title,
                                        d_mem=d_mem, d_txt=d_txt)
@@ -264,7 +269,7 @@ if __name__ == "__main__":
             ref = res[REF_SPLIT][REF_LAYOUT].sum()
             order = sorted(an, key=lambda l: an[l]["best_total"])
             bl = order[0]
-            L += [f"## {exp}, {buffer.upper()} buffers", "", f"`{S['title']}`", "",
+            L += [f"## {exp}, {BUF_LABEL[buffer]}", "", f"`{S['title']}`", "",
                   f"- noise (max |ratio-1|, totals): {S['noise']:.4f}",
                   f"- check: max |sum of 6 by-particle kernels - total| = {S['d_mem']:.3g} ms; "
                   f"vs paper-style summary = {S['d_txt']:.3g} s (printed with 0.1 s)",
