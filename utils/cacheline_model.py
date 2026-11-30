@@ -322,12 +322,22 @@ def plot_scatter(M, res, title, fname):
     for k, t in enumerate(TASKS):
         ax = axes[k // 3, k % 3]
         xs, ys = [], []
+        # layouts with the same lines_pp: spread them by a small x offset so all are
+        # visible (Spearman uses the exact values)
+        groups = collections.defaultdict(list)
+        for l in LAYOUTS:
+            if l in res["none"]:
+                groups[round(M[l][t]["lines_pp"], 6)].append(l)
+        span = max(groups) - min(groups) if len(groups) > 1 else 1.0
         for i, l in enumerate(LAYOUTS):
             if l not in res["none"]:
                 continue
             x, y = M[l][t]["lines_pp"], res["none"][l][k] / ref[k]
+            g = groups[round(x, 6)]
+            dx = (g.index(l) - (len(g) - 1) / 2) * 0.018 * span
             st = series_style(i)
-            ax.plot([x], [y], linestyle="none", marker=st["marker"], color=st["color"],
+            ax.plot([x + dx], [y], linestyle="none", marker=st["marker"],
+                    markerfacecolor="none", markeredgecolor=st["color"], markeredgewidth=1.8,
                     markersize=9)
             xs.append(x)
             ys.append(y)
@@ -340,13 +350,14 @@ def plot_scatter(M, res, title, fname):
         if k >= 3:
             ax.set_xlabel("lines_pp (64 B lines per particle, by-particle loop)")
         if k % 3 == 0:
-            ax.set_ylabel(r"$t_{\rm kernel} / t_{\rm kernel}$(AoS particles, by-particle)",
-                          fontsize=10)
+            ax.set_ylabel("kernel time / ref (aos particles, by-particle)", fontsize=10)
     h = [plt.Line2D([], [], linestyle="none", marker=series_style(i)["marker"],
-                    color=series_style(i)["color"], markersize=8) for i in range(len(LAYOUTS))]
+                    markerfacecolor="none", markeredgecolor=series_style(i)["color"],
+                    markeredgewidth=1.8, markersize=8) for i in range(len(LAYOUTS))]
     fig.legend(h, LAYOUTS, ncol=5, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.88))
     fig.suptitle(title + "\nby-particle kernel time vs modelled cache lines per particle, "
-                 "one point per particle layout", fontsize=10, y=0.995)
+                 "one point per particle layout (layouts with equal lines_pp shifted slightly "
+                 "in x)", fontsize=10, y=0.995)
     fig.subplots_adjust(left=0.06, right=0.99, bottom=0.08, top=0.82, wspace=0.18, hspace=0.35)
     fig.savefig(fname, dpi=mydpi, bbox_inches="tight")
     plt.close(fig)
@@ -404,7 +415,7 @@ def main():
             for buffer in ["aos", "soa"]:
                 res, commits = read_buffer(os.path.join(args.results, prefix), buffer,
                                            experiment, nthreads)
-                title = (f"{machine}, {experiment}, {nthreads} threads, "
+                title = (f"{'gn002 (shared node)' if machine == 'gn002' else machine}, {experiment}, {nthreads} threads, "
                          f"{'AoS' if buffer == 'aos' else 'SoA'} buffers")
                 rhos = plot_scatter(M, res, title, os.path.join(
                     outdir, f"{prefix}_{exp}_{buffer}-buffers_lines_vs_time.png"))

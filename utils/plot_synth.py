@@ -46,6 +46,7 @@ DIRS = ["pack", "unpack"]
 LINE_FIELDS = {"float": [16, 32], "double": [8, 16]}
 COLORS = {s: plt.get_cmap("tab10")(i) for i, s in enumerate(SPLITS)}
 BUF_LABEL = {"aos": "AoS buffer", "soa": "SoA buffer"}
+MSIZE = [9, 7, 5.5, 4, 3]
 
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -110,11 +111,20 @@ def plot_family(df, exp, t, d, buf, per_field, title, fname):
             if q.empty:
                 continue
             y = q[f"{d}_ms"] / 1e3 / (q["n"] if per_field else 1)
-            ax.plot(q["n"], y, color=COLORS[s], marker=markers[i % len(markers)], markersize=4,
-                    lw=1.2, label=SPLIT_LABEL[s])
+            # marker size shrinks along SPLITS, later splits drawn on top: points that
+            # coincide stay visible as nested markers
+            ms = MSIZE[i % len(MSIZE)]
             same = q["same_as"] != ""
+            ax.plot(q["n"], y, color=COLORS[s], lw=1.2, zorder=2 + i)
+            # filled markers: distinct code; open markers: same code as by-particle
+            ax.plot(q["n"][~same], y[~same], color=COLORS[s], linestyle="none",
+                    marker=markers[i % len(markers)], markersize=ms, zorder=2 + i)
+            ax.plot([], [], color=COLORS[s], marker=markers[i % len(markers)], markersize=ms,
+                    lw=1.2, label=SPLIT_LABEL[s])
             ax.plot(q["n"][same], y[same], linestyle="none", marker=markers[i % len(markers)],
-                    markersize=7, markerfacecolor="white", markeredgecolor=COLORS[s])
+                    markersize=ms + 2, markerfacecolor="none", markeredgecolor=COLORS[s],
+                    markeredgewidth=1.5,
+                    zorder=2 + i)
         for xl in LINE_FIELDS[t]:
             ax.axvline(xl + 0.5, color="k", lw=0.8, ls=":")
         ax.set_title(lay, fontsize=12)
@@ -122,9 +132,11 @@ def plot_family(df, exp, t, d, buf, per_field, title, fname):
         ax.grid(alpha=0.3)
         if per_field:
             ax.set_ylim(bottom=0)
-    axes[0].set_ylabel(("time / n [s per field]" if per_field else "time [s]")
-                       + "\n(summed over threads)", fontsize=10)
-    axes[0].legend(fontsize=8, ncol=1)
+    fs = matplotlib.rcParams["ytick.labelsize"]
+    axes[0].set_ylabel("time per field, summed over threads [s]" if per_field
+                       else "time, summed over threads [s]", fontsize=fs)
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=len(SPLITS), fontsize=fs,
+               loc="lower center", bbox_to_anchor=(0.5, -0.1))
     fig.suptitle(title + f"\n{d}, {BUF_LABEL[buf]}; open markers: same code as by-particle "
                  f"(noise); dotted: 64 B line boundaries ({LINE_FIELDS[t][0]}, "
                  f"{LINE_FIELDS[t][1]} {t}s)", fontsize=10, y=1.02)

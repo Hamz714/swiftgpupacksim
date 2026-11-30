@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 import matplotlib
 from matplotlib import pyplot as plt
+from matplotlib import ticker
 
 matplotlib.use("Agg")
 from plotting_utils import mymplparams, mydpi  # noqa: E402
@@ -187,10 +188,10 @@ METRICS = [("ns_per_field", "time [ns per field]"),
            ("l2l3_B_per_B", "L2-L3 B / moved B"),
            ("l1l2_B_per_B", "L1-L2 B / moved B"),
            ("fb_full_cyc_per_field", "fill buffer full cyc / field"),
-           ("pending_miss_cyc_per_field", "pending L1D misses / field"),
-           ("split_loads_per_field", "split loads / field"),
-           ("instr_per_field", "instructions / field"),
-           ("st_fwd_blocks_per_field", "store-forward blocks / field")]
+           ("pending_miss_cyc_per_field", "L1D pending-miss cycles / field"),
+           ("instr_per_field", "instructions / field")]
+# split loads and store-forward blocks are ~0 after the null subtraction (1e-8 to 1e-7 per
+# field, some negative): kept in the tables, not plotted
 
 
 BUF_LABEL = {"aos": "AoS buffer", "soa": "SoA buffer"}
@@ -201,6 +202,9 @@ def plots(out, outdir, suptitle):
     mets = [m for m in METRICS if m[0] in out]
     # 1. per (layout, buffer) family: metric vs n, one line per split
     fams = [("compact", "soa"), ("soa", "soa"), ("wide", "aos")]
+    # drop families measured at fewer than two n (nothing to plot against n)
+    fams = [(l, b) for l, b in fams
+            if out[(out["layout"] == l) & (out["buffer"] == b)]["n"].nunique() >= 2]
     fig, axes = plt.subplots(len(mets), len(fams), figsize=(5 * len(fams), 2.6 * len(mets)),
                              squeeze=False)
     for j, (lay, buf) in enumerate(fams):
@@ -216,6 +220,8 @@ def plots(out, outdir, suptitle):
                 ax.axvline(x + 0.5, color="k", lw=0.7, ls=":",
                            label=LINE_LABEL if x == 16 else None)
             ax.grid(alpha=0.3)
+            ax.set_xlim(0, 42)  # same x range and ticks in every column
+            ax.set_xticks([0, 10, 20, 30, 40])
             if j == 0:
                 ax.set_ylabel(lab, fontsize=11)
             if i == 0:
@@ -248,10 +254,24 @@ def plots(out, outdir, suptitle):
         fig, ax = plt.subplots(figsize=(9, 4.5))
         x = np.arange(len(mets))
         for i, (lab, d) in enumerate(pairs):
-            ax.plot(x, [d[m] for m, _ in mets], marker="o", label=lab)
+            # ratios <= 0 (or undefined) cannot be shown on the log axis
+            y = np.array([d[m] for m, _ in mets], dtype=float)
+            y[~(y > 0)] = np.nan
+            ax.plot(x, y, marker="o", label=lab)
         ax.set_xticks(x)
         ax.set_xticklabels([l for _, l in mets], rotation=30, ha="right", fontsize=10)
         ax.set_yscale("log")
+        ax.yaxis.set_major_formatter(ticker.FormatStrFormatter("%g"))
+        # plain minor labels; over more than a decade only at 2, 3 and 5 x 10^k (else overlap)
+        lo, hi = ax.get_ylim()
+        if hi / lo < 10:
+            ax.yaxis.set_minor_formatter(ticker.FormatStrFormatter("%g"))
+        else:
+            ax.yaxis.set_minor_formatter(ticker.FuncFormatter(
+                lambda v, _: "%g" % v if round(v / 10 ** np.floor(np.log10(v))) in (2, 3, 5)
+                else ""))
+        ax.tick_params(axis="y", which="major", labelsize=11)
+        ax.tick_params(axis="y", which="minor", labelsize=10)
         ax.axhline(1, color="k", lw=0.8, ls="--")
         ax.set_ylabel("soa / soastag", fontsize=11)
         ax.grid(alpha=0.3, which="both")
@@ -263,7 +283,7 @@ def plots(out, outdir, suptitle):
                     bbox_inches="tight")
         plt.close(fig)
     # 3. time vs each counter over all configurations (which counter tracks time)
-    ncol = 4
+    ncol = 4 if len(mets) - 1 > 6 else 3
     nrow = -(-(len(mets) - 1) // ncol)
     fig, axes = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 4.0 * nrow), squeeze=False)
     for ax in axes.flat[len(mets) - 1:]:

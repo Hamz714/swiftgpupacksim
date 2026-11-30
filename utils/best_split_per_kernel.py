@@ -100,7 +100,7 @@ def cell(b):
     return f"{SPLIT_LABEL[b['split']]} {b['ratio']:.2f}{'~' if b['tilde'] else ''}"
 
 
-def plot_best_total(res, an, title, fname):
+def plot_best_total(res, an, noise, title, fname):
     ref = res[REF_SPLIT][REF_LAYOUT].sum()
     ls = [l for l in LAYOUTS if l in an]
     x = np.arange(len(ls))
@@ -111,21 +111,32 @@ def plot_best_total(res, an, title, fname):
     for xi, a, b in zip(x, yb, yp):
         ax.plot([xi, xi], [a, b], color="0.6", lw=1, zorder=1)
     ax.plot(x, yb, linestyle="none", marker="o", color=st["color"], markersize=9, zorder=3,
-            label="best split per kernel (sum of the 6 best kernels)")
+            label="sum over the 6 kernels, each at its best split")
     ax.plot(x, yp, linestyle="none", marker="o", markerfacecolor="white",
             markeredgecolor=st["color"], markersize=9, zorder=2, label="by-particle")
     ibest = int(np.argmin(yb))
-    ax.annotate("best", (x[ibest], yb[ibest]), textcoords="offset points", xytext=(14, 0),
-                ha="left", va="center", fontsize=9)
+    # layouts within the totals noise of the best one: no single winner
+    ties = [ls[i] for i in range(len(ls)) if i != ibest and yb[i] <= yb[ibest] * (1 + noise)]
+    pct = r"\%" if matplotlib.rcParams["text.usetex"] else "%"
+    bar = "$|$" if matplotlib.rcParams["text.usetex"] else "|"
+    ax.axhspan(yb[ibest], yb[ibest] * (1 + noise), color=st["color"], alpha=0.12, lw=0, zorder=0,
+               label=f"best + noise ({noise * 100:.1f} {pct})")
+    ax.annotate("best" + (" (tie)" if ties else ""), (x[ibest], yb[ibest]), textcoords="offset points",
+                xytext=(-14, 0) if ibest >= len(ls) / 2 else (14, 0),
+                ha="right" if ibest >= len(ls) / 2 else "left", va="center", fontsize=9,
+                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
     ax.axhline(1.0, color="k", lw=0.8, ls="--")
     ax.set_xticks(x)
     ax.set_xticklabels(ls, rotation=30, ha="right")
     ax.set_xlabel("particle memory layout")
     ax.set_ylabel("total time / ref (aos particles, by-particle)")
     ax.grid(alpha=0.3)
-    ax.legend(ncol=2, fontsize=9, loc="lower left", bbox_to_anchor=(0, 1.0))
+    ax.legend(ncol=3, fontsize=9, loc="lower left", bbox_to_anchor=(0, 1.0))
     ax.set_title(title + "\nreference: AoS particles, by-particle loop, same buffer layout; "
-                 "identical-code splits not used as candidates", fontsize=10, pad=40)
+                 f"identical-code splits not used as candidates\nnoise {noise * 100:.1f} {pct} "
+                 f"(largest {bar}ratio-1{bar} between identical-code splits, totals); best: " + ls[ibest]
+                 + ("; tie within noise: " + ", ".join(ties) if ties else ""),
+                 fontsize=10, pad=40)
     fig.tight_layout()
     fig.savefig(fname, dpi=mydpi, bbox_inches="tight")
     plt.close(fig)
@@ -145,7 +156,9 @@ def plot_per_kernel(res, an, title, fname):
             y = [res[s][l][k] / ref[k] if l in res[s] else np.nan for s in SPLIT_ORDER]
             st = series_style(i)
             if l in top:
-                st.update(alpha=1.0, linewidth=2.5, zorder=3)
+                # widest for the best, narrower on top: coinciding lines stay visible
+                r = top.index(l)
+                st.update(alpha=1.0, linewidth=[5.0, 3.2, 1.6][r], zorder=3 + r)
             else:
                 st.update(alpha=0.3, linewidth=1.0, zorder=2)
             line, = ax.plot(x, y, label=l + (" (top %d)" % NTOP if l in top else ""), **st)
@@ -164,11 +177,11 @@ def plot_per_kernel(res, an, title, fname):
             ax.set_xticklabels([SPLIT_LABEL[s] for s in SPLIT_ORDER], rotation=30, ha="right")
             ax.set_xlabel("loop split")
     h, lab = axes[0, 0].get_legend_handles_labels()
-    fig.legend(h, lab, ncol=5, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.815))
+    fig.legend(h, lab, ncol=5, fontsize=9, loc="lower center", bbox_to_anchor=(0.5, 0.82))
     fig.suptitle(title + "\nper kernel, reference: same kernel for AoS particles, by-particle "
-                 f"loop, same buffer layout; thick: {NTOP} smallest best_total"
-                 "\n" + OPEN_MARKER_NOTE, fontsize=10, y=0.995)
-    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.12, top=0.80, wspace=0.18, hspace=0.15)
+                 f"loop, same buffer layout; thick: {NTOP} smallest best_total (widest line = smallest)"
+                 "\n" + OPEN_MARKER_NOTE, fontsize=10, y=0.885, va="bottom")
+    fig.subplots_adjust(left=0.06, right=0.99, bottom=0.12, top=0.79, wspace=0.18, hspace=0.15)
     fig.savefig(fname, dpi=mydpi, bbox_inches="tight")
     plt.close(fig)
     print("written", fname)
@@ -248,7 +261,7 @@ if __name__ == "__main__":
             print(f"CHECK {machine} {exp} {buffer}: max |sum of 6 by-particle kernels - total| "
                   f"= {d_mem:.3g} ms; vs paper-style summary (0.1 s rounding) = {d_txt:.3g} s")
             base = os.path.join(args.outdir, f"{name}_{exp}_{buffer}-buffers")
-            plot_best_total(res, an, ptitle, f"{base}_best_total.png")
+            plot_best_total(res, an, noise, ptitle, f"{base}_best_total.png")
             plot_per_kernel(res, an, ptitle, f"{base}_per_kernel.png")
             write_matrix(res, an, noise, knoise, title, base)
             summ[(exp, buffer)] = dict(res=res, an=an, noise=noise, title=title,
