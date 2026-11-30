@@ -118,7 +118,9 @@ def plot_best_total(res, an, noise, title, fname):
     # layouts within the totals noise of the best one: no single winner
     ties = [ls[i] for i in range(len(ls)) if i != ibest and yb[i] <= yb[ibest] * (1 + noise)]
     pct = r"\%" if matplotlib.rcParams["text.usetex"] else "%"
+    # LaTeX text rendering: "|" would print as a dash, "%" starts a comment
     bar = "$|$" if matplotlib.rcParams["text.usetex"] else "|"
+    minus = "$-$" if matplotlib.rcParams["text.usetex"] else "-"
     ax.axhspan(yb[ibest], yb[ibest] * (1 + noise), color=st["color"], alpha=0.12, lw=0, zorder=0,
                label=f"best + noise ({noise * 100:.1f} {pct})")
     ax.annotate("best" + (" (tie)" if ties else ""), (x[ibest], yb[ibest]), textcoords="offset points",
@@ -134,7 +136,7 @@ def plot_best_total(res, an, noise, title, fname):
     ax.legend(ncol=3, fontsize=9, loc="lower left", bbox_to_anchor=(0, 1.0))
     ax.set_title(title + "\nreference: AoS particles, by-particle loop, same buffer layout; "
                  f"identical-code splits not used as candidates\nnoise {noise * 100:.1f} {pct} "
-                 f"(largest {bar}ratio-1{bar} between identical-code splits, totals); best: " + ls[ibest]
+                 f"(largest {bar}ratio{minus}1{bar} between identical-code splits, totals); best: " + ls[ibest]
                  + ("; tie within noise: " + ", ".join(ties) if ties else ""),
                  fontsize=10, pad=40)
     fig.tight_layout()
